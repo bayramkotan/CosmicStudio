@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.0.2] — 2027-01-01
+
+### Desktop app, redesigned
+- The star fills the window: a multi-threaded software renderer in Rust draws boiling surfaces, starspots, cut-away
+  interiors, planetary nebulae, supernovae, pulsars and a ray-traced black hole. No graphics driver is needed, and the
+  resolution adapts to the speed of the machine.
+- Simple mode (plain-language story, comparisons with the Sun, guided tours) and Advanced mode (values, controls, data).
+- The life ribbon: colour and width of the star over its whole life, with an optional true time scale.
+- The interface takes its colour from the star on screen.
+- English and Turkish.
+- Famous stars open as they look today.
+- H–R diagram: tracks in the star's own colours, wheel zoom, drag to pan, double-click to reset.
+- Reduce motion, full screen, save picture.
+
+### Shortcuts
+- "Create shortcut" in the app and `cosmo shortcut [remove]` in the Python, Rust and npm packages (Linux, Windows, macOS).
+- `cosmo shell`, an interactive prompt, in the Rust and npm packages.
+
+### Fixed
+- Neutron stars are described as about 20 km across, matching the radius used by the engine.
+
+### Release
+- GitHub Actions moved to Node 24 versions.
+
 ## [0.0.1] — 2027-01-01
 
 First release of the rebuilt CosmicStudio.

@@ -22,7 +22,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cosmicstudio"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "cosmicstudio-py"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "cosmicstudio",
  "pyo3",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "cosmicstudio-wasm"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "cosmicstudio",
  "serde",

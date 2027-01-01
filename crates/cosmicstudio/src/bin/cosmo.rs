@@ -1,5 +1,8 @@
 //! `cosmo` — command-line front end of CosmicStudio.
 
+#[path = "../shortcut.rs"]
+mod shortcut;
+
 use std::collections::HashMap;
 use std::io::Write;
 use std::process::ExitCode;
@@ -19,6 +22,8 @@ COMMANDS
   zams <mass>...           Zero-age main-sequence properties
   interior <mass> [R]      Polytropic interior profile (ρ, T, P, ε)
   polytrope <n>            Lane–Emden solution ξ₁, ρc/ρ̄ …
+  shell                    Type commands one after another, without `cosmo` in front
+  shortcut [remove]        Put CosmicStudio in the application menu and on the desktop
   presets                  Well-known stars you can use by name
   version                  Print the version
 
@@ -366,7 +371,45 @@ fn cmd_presets(a: &Args) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    let a = match parse(&argv) {
+    run(&argv)
+}
+
+fn cmd_shell() -> Result<(), String> {
+    println!("CosmicStudio {VERSION}. Try: evolve sun, fate 1 20 40, presets, help, exit");
+    let stdin = std::io::stdin();
+    loop {
+        print!("cosmo> ");
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        if stdin.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+            println!();
+            return Ok(());
+        }
+        let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+        match words.first().map(String::as_str) {
+            None | Some("shell") => {}
+            Some("exit" | "quit") => return Ok(()),
+            _ => {
+                let _ = run(&words);
+            }
+        }
+    }
+}
+
+fn cmd_shortcut(a: &Args) -> Result<(), String> {
+    let gone = a.pos.get(1).map(String::as_str) == Some("remove");
+    let files = if gone { shortcut::remove()? } else { shortcut::create()? };
+    for f in &files {
+        println!("{} {}", if gone { "removed" } else { "created" }, f.display());
+    }
+    if files.is_empty() {
+        println!("there was no shortcut to remove");
+    }
+    Ok(())
+}
+
+fn run(argv: &[String]) -> ExitCode {
+    let a = match parse(argv) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("cosmo: {e}");
@@ -386,6 +429,8 @@ fn main() -> ExitCode {
         "interior" => cmd_interior(&a),
         "polytrope" => cmd_polytrope(&a),
         "presets" | "stars" => cmd_presets(&a),
+        "shell" => cmd_shell(),
+        "shortcut" => cmd_shortcut(&a),
         "version" | "--version" => {
             println!("cosmo {VERSION}");
             Ok(())

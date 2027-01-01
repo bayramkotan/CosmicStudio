@@ -1,6 +1,6 @@
 {
   "name": "cosmicstudio",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Stellar evolution in JavaScript via WebAssembly: full tracks from the ZAMS to white dwarfs, neutron stars and black holes (Hurley-Pols-Tout SSE), polytropic interiors and a `cosmo` CLI",
   "license": "MIT",
   "author": "Bayram Kotan",

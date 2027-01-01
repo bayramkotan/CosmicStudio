@@ -127,7 +127,7 @@ impl Phase {
             "A degenerate helium core that never ignited helium, cooling for the rest of time.",
             "A degenerate carbon–oxygen core, the fate of most stars, slowly cooling and fading.",
             "A massive degenerate oxygen–neon core left by a super-AGB star.",
-            "A collapsed core of neutron-degenerate matter, about 12 km across, born in a supernova.",
+            "A collapsed core of neutron-degenerate matter, about 20 km across, born in a supernova.",
             "The core collapsed beyond any known pressure support into a black hole.",
             "The star was completely disrupted; nothing is left behind.",
         ][self as usize]

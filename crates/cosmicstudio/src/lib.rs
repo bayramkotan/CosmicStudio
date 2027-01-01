@@ -14,6 +14,7 @@
 pub mod evolve;
 pub mod phase;
 pub mod presets;
+pub mod render;
 pub mod sse;
 pub mod structure;
 

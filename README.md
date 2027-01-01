@@ -55,15 +55,25 @@ Wheels are built for Linux (x86-64, ARM64), Windows and macOS, for every Python 
 
 ## 🖥️ The desktop app
 
-- **Hertzsprung–Russell diagram** drawn live: spectral-class bands, lines of constant radius, the zero-age main sequence, and the track coloured by phase — the part already lived in full colour, the future faintly. Hover any point for its age, luminosity, radius and temperature; click or drag to jump there; numbered markers show every milestone.
-- **The star itself**, sized on a logarithmic scale against the Sun and Earth's orbit, in the colour of its photosphere, with a **cut-away** showing the core (hydrogen, helium, carbon–oxygen), the radiative zone, the convective envelope and the helium-burning shell. Remnants get their own portraits: a white dwarf inside its expanding planetary nebula, a spinning pulsar, the photon ring of a black hole — and a supernova flash when the core collapses.
-- **Timeline** with one segment per phase and play / pause, speeds from ½× to 8×, phase-by-phase stepping and keyboard control (Space, ←/→, [ ], Home).
-- **History**: luminosity, radius, temperature, mass and core mass over the whole life.
-- **Interior**: density, temperature, pressure, enclosed mass and energy generation through the star, with central values and the fusion luminosity they imply.
-- **Phases**: how long the star spends in each stage, every milestone, click to jump.
-- **Compare** up to six stars on one diagram; **metallicity** from the first stars to the metal-rich inner Galaxy; **wind efficiency** from none to strong.
-- Eleven **famous stars** one click away — Proxima Centauri, the Sun, α Centauri A, Arcturus, Sirius, Vega, Spica, Antares, Betelgeuse, Rigel, η Carinae.
-- Export any track as **CSV / JSON**, the diagram as **PNG**.
+![A red giant in CosmicStudio](https://raw.githubusercontent.com/bayramkotan/CosmicStudio/main/docs/images/red-giant.jpg)
+
+The window is the sky, and the star fills it: a boiling surface in its real colour, drawn live by the Rust engine without needing a graphics card. Even the controls are lit by the star, so they warm up as it turns into a red giant.
+
+**Simple** is for the curious. It tells the star's story in plain words, compares it with the Sun, and names the planets it would swallow. Four guided tours stop at every turning point: the Sun's future, a supernova, the birth of a black hole, and the most patient star.
+
+**Advanced** is for study. It adds exact values, mass, metallicity and wind controls, a zoomable H–R diagram with up to six compared stars, the history of luminosity, radius, temperature and mass, interior profiles, and a table of phases.
+
+- **The ribbon** at the bottom is the star's whole life: its colour at every moment, as thick as the star is wide. Drag along it, or switch it to a true time scale in Advanced.
+- **Look inside** cuts the star open to show its core, burning shells and convective layers.
+- **The ends are worth waiting for**: a planetary nebula around a white dwarf, a supernova with a spinning pulsar, and a black hole whose light is ray-traced in Schwarzschild spacetime.
+- **Famous stars open as they look today**: Betelgeuse as a red supergiant, Rigel as a blue one.
+- **English and Turkish**, switched with one click.
+- **Create shortcut** in the menu puts CosmicStudio in the application menu and on the desktop.
+- Save the picture as PNG and the track as CSV or JSON.
+
+| Look inside | Advanced | Black hole |
+|---|---|---|
+| ![Cut-away star](https://raw.githubusercontent.com/bayramkotan/CosmicStudio/main/docs/images/inside.jpg) | ![Advanced mode](https://raw.githubusercontent.com/bayramkotan/CosmicStudio/main/docs/images/advanced.jpg) | ![Black hole](https://raw.githubusercontent.com/bayramkotan/CosmicStudio/main/docs/images/black-hole.jpg) |
 
 ---
 
@@ -92,6 +102,7 @@ cosmo interior 1 --poly 3              # Eddington standard model of the Sun
 cosmo polytrope 1.5                    # Lane–Emden ξ₁, ρc/ρ̄ …
 cosmo presets                          # the famous stars you can use by name
 cosmo gui sirius                       # open the app (Python install)
+cosmo shortcut                         # add an icon to the menu and the desktop
 ```
 
 Every command takes `-f table|csv|json` and `-o FILE`; `evolve`, `phases` and `fate` also take `--z`, `--eta` (wind efficiency) and `--until MYR`.
@@ -159,7 +170,7 @@ CosmicStudio implements those formulae in full:
 - **Main sequence** with the hook that convective-core stars make at core hydrogen exhaustion; **Hertzsprung gap**; **first giant branch** on the core-mass–luminosity relation; **core helium burning** including the horizontal branch and the blue loops of massive stars; **early and thermally pulsing AGB**; **naked helium stars** (Wolf–Rayet–like) when an envelope is lost.
 - **Winds**: Nieuwenhuijzen & de Jager (1990) for luminous stars, Reimers (1975) on the giant branches, Vassiliadis & Wood (1993) superwinds on the AGB, Hamann & Koesterke (1998) for helium stars, and an LBV-like term beyond the Humphreys–Davidson limit. Mass loss feeds back on the evolution (rejuvenation on the main sequence and in the gap).
 - **Remnants**: helium, carbon–oxygen and oxygen–neon white dwarfs with Mestel cooling; neutron stars and black holes with the core-collapse masses of Belczynski et al. (2002), including fallback; no remnant after carbon deflagration.
-- **Convective envelopes** (mass and depth) from Hurley, Tout & Pols (2002), drawn in the app's cut-away.
+- **Convective envelopes** (mass and depth) from Hurley, Tout & Pols (2002), used in the app's cut-away.
 
 ### The interior: polytropes
 
@@ -205,7 +216,7 @@ Faster and hotter — *Sirius and Vega* live only about a billion years — they
 Main sequence (9 Myr)  →  Red supergiant (1 Myr)  →  Core collapse  →  SUPERNOVA  →  Neutron star
 ```
 
-They burn through everything up to iron in a few million years. A 20 M☉ star spends 8.8 Myr on the main sequence and about a million years as a supergiant that swells to ~1 500 R☉ (7 AU) before its iron core collapses into a **neutron star** of about 1.4 – 2.3 M☉ and 12 km radius. *Betelgeuse, Antares and Rigel are on this road; Spica will follow.*
+They burn through everything up to iron in a few million years. A 20 M☉ star spends 8.8 Myr on the main sequence and about a million years as a supergiant that swells to ~1 500 R☉ (7 AU) before its iron core collapses into a **neutron star** of about 1.4 – 2.3 M☉ and 10 km radius. *Betelgeuse, Antares and Rigel are on this road; Spica will follow.*
 
 #### ⚫ The most massive stars (> 25 M☉) — *the black-hole factories*
 
@@ -227,7 +238,7 @@ Stars made of purer hydrogen and helium are more compact, hotter and shorter-liv
 | 4 300 K | orange | K | Arcturus |
 | 3 300 K | red | M | Betelgeuse |
 
-*CosmicStudio colours every star with the colour of a blackbody at its surface temperature.*
+*CosmicStudio colours every star like a blackbody at its surface temperature, slightly saturated so that types can be told apart.*
 
 ---
 
@@ -253,7 +264,6 @@ SSE reproduces the detailed models it was fitted to within about 5 % in luminosi
 - [ ] Stellar populations and clusters: isochrones and the H–R diagram of a whole cluster
 - [ ] Nucleosynthesis view: which elements each phase makes and returns to the Galaxy
 - [ ] A browser version of the app on the WebAssembly engine
-- [ ] Turkish interface
 - [ ] Video export of a star's life
 
 ---
@@ -272,7 +282,7 @@ SSE reproduces the detailed models it was fitted to within about 5 % in luminosi
 
 ## ⚖️ License
 
-**MIT** — free for homework, teaching, research and fun.
+**MIT** — free for homework, teaching, research and fun. The bundled Encode Sans fonts are under the SIL Open Font License.
 
 ## 👨‍💻 Author
 

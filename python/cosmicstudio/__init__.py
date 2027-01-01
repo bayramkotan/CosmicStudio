@@ -20,7 +20,7 @@ from typing import Dict, Iterator, List, Optional
 
 from . import _core
 
-__version__ = "0.0.1"
+__version__ = "0.0.2"
 CORE_VERSION: str = _core.CORE_VERSION
 
 __all__ = [

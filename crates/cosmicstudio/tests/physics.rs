@@ -128,3 +128,26 @@ fn resample_keeps_phase_boundaries() {
         assert_eq!(r.samples[e.index].kw, e.to);
     }
 }
+
+#[test]
+fn renderer_draws_every_body_without_hard_edges() {
+    use cosmicstudio::render::{render, sky, Body, Layer, Scene};
+    for body in [Body::Star, Body::WhiteDwarf, Body::NeutronStar, Body::BlackHole, Body::Nothing] {
+        for (nebula, nova) in [(-1.0, -1.0), (0.9, -1.0), (-1.0, 0.9)] {
+            let s = Scene { body, nebula, nova, radius: if body == Body::Star { 60.0 } else { 6.0 }, ..Default::default() };
+            let img = render(&s);
+            assert_eq!(img.len(), 256 * 256 * 4);
+            // The corners are empty, so the square picture never shows on the sky.
+            assert!(img[3] <= 2, "{body:?} {nebula} {nova}: corner alpha {}", img[3]);
+            for px in img.chunks(4) {
+                assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3], "not premultiplied");
+            }
+        }
+    }
+    let star = render(&Scene::default());
+    let at = |v: &[u8], x: usize, y: usize| v[(y * 256 + x) * 4 + 3];
+    assert_eq!(at(&star, 128, 128), 255);
+    let layers = vec![Layer { outer: 1.0, rgb: [0.9, 0.3, 0.1], convective: true }, Layer { outer: 0.3, rgb: [1.0, 1.0, 0.9], convective: false }];
+    assert_ne!(render(&Scene { layers, ..Default::default() }), star);
+    assert_eq!(sky(33, 21, 1).len(), 33 * 21 * 4);
+}

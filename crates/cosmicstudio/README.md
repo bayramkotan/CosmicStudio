@@ -25,6 +25,8 @@ cargo install cosmicstudio
 cosmo fate 0.5 1 2 5 8 12 20 40
 cosmo evolve sun -f csv -o sun.csv
 cosmo interior 1 --poly 3
+cosmo shell                # type commands one after another
+cosmo shortcut             # an icon that opens the shell
 ```
 
 The same engine powers the CosmicStudio desktop app (`pip install cosmicstudio`) and the WebAssembly package

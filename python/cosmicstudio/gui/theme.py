@@ -1,131 +1,101 @@
 """Visual language of the desktop app.
 
-A dark "observatory" palette: near-black ink with a faint blue cast, warm
-starlight amber for interaction and focus, and the engine's phase colours for
-data. Numbers are set in a tabular monospace so that they don't jitter while
-the simulation plays.
+The window is the sky: true black, no panels around the star. The only colour
+in the interface is the light of the star on screen (``light()``), so a red
+giant warms the controls and a blue star cools them. Type is one family in two
+widths: Encode Sans Expanded for names, Semi Condensed for everything else.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 
-INK = "#090c12"
-PANEL = "#0f131b"
-PANEL_2 = "#141a24"
-LINE = "#1e2633"
-LINE_2 = "#2a3444"
-TEXT = "#e6e9ef"
-TEXT_2 = "#a3acbb"
-TEXT_3 = "#6b7587"
-ACCENT = "#ffb454"
-ACCENT_2 = "#ffd08a"
-ICE = "#7ee0ff"
-DANGER = "#ff6b6b"
+from .util import blackbody
 
-# Categorical colours for pinned comparison tracks (validated against INK for contrast).
-COMPARE = ["#7ee0ff", "#c9a2ff", "#7ef0b0", "#ff9ec7", "#f2e27e", "#9fb4ff"]
+INK = "#000000"
+RAISED = "#10141b"
+LINE = "#232934"
+TEXT = "#eef1f6"
+TEXT_2 = "#a9b2c0"
+TEXT_3 = "#7c8696"
+
+# Pinned comparison tracks.
+COMPARE = ["#5cc8ff", "#c79bff", "#5fe3a1", "#ff8fbf", "#f0dc6a", "#8fa8ff"]
+
+DISPLAY = "Encode Sans Expanded"
+BODY = "Encode Sans Semi Condensed"
+
+_light = QColor(255, 226, 196)
+_loaded = False
 
 
-def qc(hex_: str, alpha: float = 1.0) -> QColor:
-    c = QColor(hex_)
+def load_fonts() -> None:
+    global _loaded
+    if _loaded:
+        return
+    for f in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
+        QFontDatabase.addApplicationFont(str(f))
+    _loaded = True
+
+
+def light() -> QColor:
+    """The colour of the star on screen, lifted enough to read on black."""
+    return QColor(_light)
+
+
+def set_light(teff: float) -> bool:
+    """Tint the interface for a surface temperature; True when the tint visibly changed."""
+    global _light
+    r, g, b = blackbody(max(2400.0, min(30000.0, teff or 6500.0)))
+    top = max(r, g, b) / 255.0
+    c = QColor(*(int(255 * ((v / 255.0 / top) ** 1.35) * 0.9 + 25) for v in (r, g, b)))
+    if all(abs(x - y) < 3 for x, y in zip(c.getRgb()[:3], _light.getRgb()[:3])):
+        return False
+    _light = c
+    return True
+
+
+def qc(colour, alpha: float = 1.0) -> QColor:
+    c = QColor(colour)
     c.setAlphaF(max(0.0, min(1.0, alpha)))
     return c
 
 
-def _pick(candidates, fallback):
-    fams = set(QFontDatabase.families())
-    for c in candidates:
-        if c in fams:
-            return c
-    return fallback
-
-
-_SANS = None
-_MONO = None
-
-
-def sans_family() -> str:
-    global _SANS
-    if _SANS is None:
-        _SANS = _pick(["Inter", "Inter Variable", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Cantarell",
-                       "Noto Sans", "DejaVu Sans"], QFont().family())
-    return _SANS
-
-
-def mono_family() -> str:
-    global _MONO
-    if _MONO is None:
-        _MONO = _pick(["JetBrains Mono", "Cascadia Mono", "SF Mono", "Consolas", "Fira Code", "Noto Sans Mono",
-                       "DejaVu Sans Mono"], "monospace")
-    return _MONO
-
-
-def font(size: float = 10, weight: int = 400, mono: bool = False, spacing: float = 0.0) -> QFont:
-    f = QFont(mono_family() if mono else sans_family())
+def font(size: float = 10.5, weight: int = 400, display: bool = False) -> QFont:
+    f = QFont(DISPLAY if display else BODY)
     f.setPointSizeF(size)
-    f.setWeight(QFont.Weight(weight))
-    if spacing:
-        f.setLetterSpacing(QFont.AbsoluteSpacing, spacing)
-    if mono:
-        f.setStyleHint(QFont.Monospace)
+    f.setWeight(QFont.Weight(600 if display else weight))
+    f.setHintingPreference(QFont.PreferNoHinting)
     return f
 
 
 def stylesheet() -> str:
     return f"""
-    QMainWindow, QWidget#root {{ background: {INK}; }}
-    QWidget {{ color: {TEXT}; }}
-    QToolTip {{ background: {PANEL_2}; color: {TEXT}; border: 1px solid {LINE_2}; padding: 6px 8px; border-radius: 6px; }}
-    QFrame#panel {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 12px; }}
-    QLabel#eyebrow {{ color: {TEXT_3}; font-size: 8pt; font-weight: 600; letter-spacing: 1.4px; }}
-    QLabel#muted {{ color: {TEXT_2}; }}
-    QLabel#dim {{ color: {TEXT_3}; }}
-    QPushButton {{
-        background: {PANEL_2}; color: {TEXT}; border: 1px solid {LINE_2}; border-radius: 8px;
-        padding: 6px 12px; font-weight: 500;
+    QMainWindow {{ background: {INK}; }}
+    QLabel {{ color: {TEXT}; background: transparent; }}
+    QLabel#second {{ color: {TEXT_2}; }}
+    QLabel#third {{ color: {TEXT_3}; }}
+    QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE}; padding: 6px 8px; }}
+    QMenu {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE}; padding: 6px 0; }}
+    QMenu::item {{ padding: 7px 30px 7px 18px; }}
+    QMenu::item:selected {{ background: {LINE}; }}
+    QMenu::separator {{ height: 1px; background: {LINE}; margin: 6px 0; }}
+    QDoubleSpinBox, QComboBox {{
+        background: {RAISED}; color: {TEXT}; border: 1px solid {LINE}; border-radius: 4px; padding: 5px 8px;
+        selection-background-color: #3a4456;
     }}
-    QPushButton:hover {{ border-color: {TEXT_3}; background: #18202c; }}
-    QPushButton:pressed {{ background: {LINE}; }}
-    QPushButton:checked {{ background: {qc(ACCENT, 0.14).name(QColor.HexArgb)}; border-color: {ACCENT}; color: {ACCENT_2}; }}
-    QPushButton#primary {{ background: {ACCENT}; color: #1b1207; border: none; font-weight: 650; }}
-    QPushButton#primary:hover {{ background: {ACCENT_2}; }}
-    QPushButton#chip {{ padding: 4px 8px; border-radius: 13px; color: {TEXT_2}; }}
-    QPushButton#chip:hover {{ color: {TEXT}; }}
-    QPushButton#chip:checked {{ color: {ACCENT_2}; }}
-    QPushButton#ghost {{ background: transparent; border: none; color: {TEXT_2}; padding: 4px 6px; }}
-    QPushButton#ghost:hover {{ color: {TEXT}; }}
-    QSlider::groove:horizontal {{ height: 4px; background: {LINE_2}; border-radius: 2px; }}
-    QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
-    QSlider::handle:horizontal {{
-        width: 16px; height: 16px; margin: -6px 0; border-radius: 8px;
-        background: {TEXT}; border: 3px solid {INK};
-    }}
-    QSlider::handle:horizontal:hover {{ background: {ACCENT_2}; }}
-    QTabWidget::pane {{ border: none; }}
-    QTabBar::tab {{
-        background: transparent; color: {TEXT_3}; padding: 8px 14px; margin-right: 2px;
-        border: none; border-bottom: 2px solid transparent; font-weight: 600;
-    }}
-    QTabBar::tab:selected {{ color: {TEXT}; border-bottom-color: {ACCENT}; }}
-    QTabBar::tab:hover {{ color: {TEXT_2}; }}
-    QTableWidget {{
-        background: transparent; border: none; gridline-color: {LINE}; color: {TEXT};
-        selection-background-color: {qc(ACCENT, 0.18).name(QColor.HexArgb)}; selection-color: {TEXT};
-    }}
-    QHeaderView::section {{
-        background: transparent; color: {TEXT_3}; border: none; border-bottom: 1px solid {LINE};
-        padding: 6px 8px; font-size: 8pt; font-weight: 600;
-    }}
-    QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-    QScrollBar::handle:vertical {{ background: {LINE_2}; border-radius: 4px; min-height: 30px; }}
-    QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
-    QMenuBar {{ background: {INK}; color: {TEXT_2}; }}
-    QMenuBar::item:selected {{ background: {PANEL_2}; color: {TEXT}; }}
-    QMenu {{ background: {PANEL_2}; border: 1px solid {LINE_2}; padding: 4px; border-radius: 8px; }}
-    QMenu::item {{ padding: 6px 18px; border-radius: 5px; }}
-    QMenu::item:selected {{ background: {LINE_2}; }}
-    QStatusBar {{ background: {INK}; color: {TEXT_3}; }}
-    QComboBox {{ background: {PANEL_2}; border: 1px solid {LINE_2}; border-radius: 8px; padding: 5px 10px; }}
-    QComboBox QAbstractItemView {{ background: {PANEL_2}; border: 1px solid {LINE_2}; selection-background-color: {LINE_2}; }}
-    QScrollArea {{ background: transparent; border: none; }}
+    QDoubleSpinBox:focus, QComboBox:focus {{ border-color: {TEXT_2}; }}
+    QComboBox QAbstractItemView {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE};
+        selection-background-color: {LINE}; outline: none; }}
+    QTableWidget {{ background: transparent; color: {TEXT}; border: none; outline: none;
+        selection-background-color: {LINE}; selection-color: {TEXT}; }}
+    QTableWidget::item {{ padding: 5px 4px; border-bottom: 1px solid {LINE}; }}
+    QHeaderView, QHeaderView::section {{ background: transparent; color: {TEXT_3}; border: none; padding: 6px 4px; }}
+    QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
+    QScrollBar:vertical {{ background: transparent; width: 8px; }}
+    QScrollBar::handle:vertical {{ background: {LINE}; border-radius: 4px; min-height: 30px; }}
+    QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ height: 0; background: none; }}
+    QMessageBox {{ background: {RAISED}; }}
+    QMessageBox QPushButton {{ background: {LINE}; color: {TEXT}; border: none; border-radius: 4px; padding: 7px 18px; }}
     """

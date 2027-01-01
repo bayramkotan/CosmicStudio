@@ -3,750 +3,897 @@ from __future__ import annotations
 
 import math
 import sys
-from typing import List, Optional, Sequence, Tuple
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QRadialGradient
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMessageBox, QPushButton,
-                               QScrollArea, QSlider, QTableWidget, QTableWidgetItem, QTabWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QLocale, QPoint, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPalette, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout,
+                               QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu, QMessageBox, QScrollArea,
+                               QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 import cosmicstudio as cs
 
+from . import i18n
 from . import theme as T
-from .charts import History, ProfileChart, Timeline
+from .charts import History, ProfileChart
 from .hr import HRDiagram
-from .star import StarView
-from .util import fmt_age, fmt_dur, fmt_num, mass_to_slider, slider_to_mass
+from .i18n import fixed, num, rich, tr
+from .ribbon import Ribbon
+from .stage import NOVA_SECONDS, Stage, shells
+from .util import blackbody, mass_to_slider, slider_to_mass
+from .widgets import IconButton, LightSlider, Segmented, StarItem, Swatch, TextButton, label
 
-Z_CHOICES = [(0.0001, "10⁻⁴"), (0.001, "0.001"), (0.004, "0.004"), (0.008, "0.008"), (0.02, "0.02"), (0.03, "0.03")]
-Z_NOTES = {
-    0.0001: "extremely metal-poor, like the first star clusters",
-    0.001: "metal-poor, like a globular cluster",
-    0.004: "like the Small Magellanic Cloud",
-    0.008: "like the Large Magellanic Cloud",
-    0.02: "solar (the reference value of the fits)",
-    0.03: "metal-rich, like the inner Galactic disc",
-}
-SPEEDS = [("½×", 0.5), ("1×", 1.0), ("2×", 2.0), ("4×", 4.0), ("8×", 8.0)]
-
-
-def app_icon() -> QIcon:
-    pm = QPixmap(256, 256)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    c = QPointF(128, 128)
-    g = QRadialGradient(c, 120)
-    g.setColorAt(0.0, QColor(255, 246, 225))
-    g.setColorAt(0.35, QColor(255, 190, 100))
-    g.setColorAt(0.7, QColor(230, 110, 60, 160))
-    g.setColorAt(1.0, QColor(230, 110, 60, 0))
-    p.setPen(Qt.NoPen)
-    p.setBrush(g)
-    p.drawEllipse(c, 120, 120)
-    p.setBrush(QColor(T.INK))
-    p.drawPie(QRectF(38, 38, 180, 180), -10 * 16, 100 * 16)
-    p.setBrush(QColor(205, 225, 255))
-    p.drawEllipse(c, 22, 22)
-    p.end()
-    return QIcon(pm)
-
-
-def panel() -> QFrame:
-    f = QFrame()
-    f.setObjectName("panel")
-    return f
-
-
-def eyebrow(text: str) -> QLabel:
-    l = QLabel(text.upper())
-    l.setObjectName("eyebrow")
-    return l
-
-
-class Metric(QWidget):
-    def __init__(self, title: str):
-        super().__init__()
-        v = QVBoxLayout(self)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(1)
-        self.t = eyebrow(title)
-        self.v = QLabel("—")
-        self.v.setFont(T.font(12, 600, mono=True))
-        v.addWidget(self.t)
-        v.addWidget(self.v)
-
-    def set(self, text: str, color: Optional[str] = None) -> None:
-        self.v.setText(text)
-        self.v.setStyleSheet(f"color: {color};" if color else "")
-
-
-class PinnedRow(QWidget):
-    def __init__(self, text: str, color: str, on_remove):
-        super().__init__()
-        h = QHBoxLayout(self)
-        h.setContentsMargins(0, 0, 0, 0)
-        dot = QLabel("●")
-        dot.setStyleSheet(f"color: {color}; font-size: 11pt;")
-        lab = QLabel(text)
-        lab.setObjectName("muted")
-        rm = QPushButton("×")
-        rm.setObjectName("ghost")
-        rm.setFixedWidth(24)
-        rm.setToolTip("Remove")
-        rm.clicked.connect(on_remove)
-        h.addWidget(dot)
-        h.addWidget(lab, 1)
-        h.addWidget(rm)
+ICON = Path(__file__).parent.parent / "assets" / "icon.png"
+LIFE_SECONDS = 55.0  # a whole life at normal speed
+SPEEDS = [0.25, 0.5, 1.0, 2.0, 4.0]
+Z_CHOICES = [0.0001, 0.001, 0.004, 0.008, 0.02, 0.03]
+TOURS = [("The Sun's future", 1.0), ("A supernova", 15.0), ("Birth of a black hole", 40.0), ("The most patient star", 0.2)]
+# Present-day surface temperature (K) and radius (R☉) of the famous stars, rounded from the literature.
+TODAY = {"proxima": (2990, 0.154), "sun": (5772, 1.0), "alphacena": (5790, 1.22), "arcturus": (4290, 25.4), "sirius": (9940, 1.71),
+         "vega": (9600, 2.5), "spica": (25300, 7.5), "antares": (3660, 680), "betelgeuse": (3600, 764), "rigel": (12100, 79),
+         "etacar": (9400, 240)}
+PLANETS = [(83.3, "Mercury"), (155.6, "Venus"), (215.0, "Earth"), (327.6, "Mars"), (1118.9, "Jupiter")]
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, mass: float = 1.0, z: float = 0.02):
+    def __init__(self, mass: float = 1.0, z: float = 0.02, lang: Optional[str] = None, mode: Optional[int] = None):
         super().__init__()
-        self.setWindowTitle("CosmicStudio")
-        self.setWindowIcon(app_icon())
-        self.resize(1480, 900)
-        self.mass = mass
-        self.z = z
-        self.eta = 0.5
+        self.cfg = QSettings("Kotan Tech", "CosmicStudio")
+        i18n.set_lang(lang or i18n.detect())
+        self.mode = int(self.cfg.value("mode", 0)) if mode is None else mode
+        self.mass, self.z, self.eta = mass, z, 0.5
         self.track: Optional[cs.Track] = None
         self.pos = 0.0
         self.speed = 1.0
         self.playing = False
+        self.tour: Optional[str] = None
+        self.hold = 0.0  # wall-clock moment until which playback waits
+        self.cut = False
+        self.true_time = False
+        self.tab = 0
+        self.still = str(self.cfg.value("still", "false")).lower() == "true"
         self.pinned: List[Tuple[cs.Track, str]] = []
+        self._last = time.monotonic()
+        self.stage: Optional[Stage] = None
+
+        self.setWindowTitle("CosmicStudio")
+        self.setWindowIcon(QIcon(str(ICON)))
+        self.setMinimumSize(1060, 680)
+        self.resize(1440, 880)
         self._recompute = QTimer(self, singleShot=True, interval=40)
         self._recompute.timeout.connect(self._rebuild)
         self._clock = QTimer(self, interval=33)
         self._clock.timeout.connect(self._advance)
-
-        root = QWidget()
-        root.setObjectName("root")
-        self.setCentralWidget(root)
-        outer = QHBoxLayout(root)
-        outer.setContentsMargins(14, 10, 14, 14)
-        outer.setSpacing(12)
-        outer.addWidget(self._sidebar())
-        outer.addLayout(self._center(), 1)
-        outer.addWidget(self._inspector())
-        self._menus()
-        self.hr.set_metallicity(self.z)
-        self._sync_controls()
+        self._keys()
+        self._build()
         self._rebuild(reset=True)
 
-    # ================================================================== layout
-    def _sidebar(self) -> QWidget:
-        box = panel()
-        box.setFixedWidth(300)
-        bl = QVBoxLayout(box)
-        bl.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
+    # ================================================================== building
+    def _build(self) -> None:
+        """(Re)create every widget; used again when the language changes."""
+        if self.stage is not None:
+            self.stage.stop()
+        st = self.stage = Stage()
+        st.still, st.cut = self.still, self.cut
+        self.setCentralWidget(st)
+        st.installEventFilter(self)
+        st.setFocus()
+        self.top = self._top_bar(st)
+        self.story = self._story_panel(st)
+        self.chooser = self._chooser(st)
+        self.values = self._values_panel(st)
+        self.data = self._data_panel(st)
+        self.deck = self._deck(st)
+        self.legend = QWidget(st)
+        self.legend_box = QVBoxLayout(self.legend)
+        self.legend_box.setContentsMargins(0, 0, 0, 0)
+        self.legend_box.setSpacing(3)
+        self._legend_key = None
+        self.caption = label("", 9.5, name="third")
+        self.caption.setParent(st)
+        self.caption.setAlignment(Qt.AlignCenter)
+        self.toast = label("", 10.5, 500)
+        self.toast.setParent(st)
+        self.toast.setStyleSheet(f"background: {T.RAISED}; border: 1px solid {T.LINE}; border-radius: 4px; padding: 9px 16px;")
+        self.toast.hide()
+        self._apply_mode()
+
+    def _top_bar(self, parent) -> QWidget:
+        bar = QWidget(parent)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(28, 0, 22, 0)
+        h.setSpacing(10)
+        h.addWidget(label("CosmicStudio", 13, display=True))
+        h.addSpacing(18)
+        self.mode_pick = Segmented([tr("Simple"), tr("Advanced")], self.mode)
+        self.mode_pick.changed.connect(self.set_mode)
+        h.addWidget(self.mode_pick)
+        h.addStretch(1)
+        self.cut_btn = TextButton(tr("Look inside"), checkable=True)
+        self.cut_btn.setChecked(self.cut)
+        self.cut_btn.toggled.connect(self.set_cut)
+        h.addWidget(self.cut_btn)
+        self.lang_pick = Segmented(["English", "Türkçe"], i18n.LANGS.index(i18n.lang()))
+        self.lang_pick.changed.connect(lambda i: QTimer.singleShot(0, lambda: self.set_language(i18n.LANGS[i])))
+        h.addWidget(self.lang_pick)
+        menu = TextButton(tr("Menu"))
+        menu.clicked.connect(lambda: self._menu().exec(menu.mapToGlobal(QPoint(0, menu.height() + 4))))
+        h.addWidget(menu)
+        return bar
+
+    def _story_panel(self, parent) -> QWidget:
+        w = QWidget(parent)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(28, 10, 0, 0)
+        v.setSpacing(6)
+        self.tour_label = label("", 10.5, 600)
+        v.addWidget(self.tour_label)
+        self.name = label("", 24, display=True, wrap=True)
+        v.addWidget(self.name)
+        self.age = label("", 13.5, 500, "second")
+        v.addWidget(self.age)
+        v.addSpacing(8)
+        self.text = label("", 12, wrap=True)
+        v.addWidget(self.text)
+        v.addSpacing(16)
+        g = QGridLayout()
+        g.setHorizontalSpacing(18)
+        g.setVerticalSpacing(7)
+        self.facts: Dict[str, QLabel] = {}
+        for i, k in enumerate(["Width", "Brightness", "Surface", "Mass"]):
+            g.addWidget(label(tr(k), 11, name="third"), i, 0, Qt.AlignTop)
+            self.facts[k] = label("", 11, 500, wrap=True)
+            g.addWidget(self.facts[k], i, 1)
+        g.setColumnStretch(1, 1)
+        v.addLayout(g)
+        v.addSpacing(8)
+        self.swallow = label("", 11, name="second", wrap=True)
+        v.addWidget(self.swallow)
+        v.addSpacing(8)
+        row = QHBoxLayout()
+        self.go_on = TextButton(tr("Continue"), solid=True)
+        self.go_on.clicked.connect(self._continue)
+        self.stop_tour = TextButton(tr("End tour"))
+        self.stop_tour.clicked.connect(self.end_tour)
+        row.addWidget(self.go_on)
+        row.addWidget(self.stop_tour)
+        row.addStretch(1)
+        v.addLayout(row)
+        v.addStretch(1)
+        return w
+
+    def _chooser(self, parent) -> QWidget:
+        scroll = QScrollArea(parent)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        inner = QWidget()
-        inner.setStyleSheet("background: transparent;")
-        scroll.setWidget(inner)
-        bl.addWidget(scroll)
-        v = QVBoxLayout(inner)
-        v.setContentsMargins(18, 18, 14, 16)
-        v.setSpacing(8)
-
-        brand = QLabel("CosmicStudio")
-        brand.setFont(T.font(15, 700, spacing=-0.2))
-        sub = QLabel("The life of a star, from birth to remnant")
-        sub.setObjectName("dim")
-        sub.setFont(T.font(9))
-        v.addWidget(brand)
-        v.addWidget(sub)
-        v.addSpacing(14)
-
-        v.addWidget(eyebrow("Initial mass"))
-        self.mass_label = QLabel()
-        self.mass_label.setFont(T.font(26, 600, mono=True))
-        v.addWidget(self.mass_label)
-        self.mass_slider = QSlider(Qt.Horizontal)
-        self.mass_slider.setRange(0, 1000)
-        self.mass_slider.valueChanged.connect(self._on_mass_slider)
+        scroll.viewport().setAutoFillBackground(False)
+        w = QWidget()
+        scroll.setWidget(w)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 10, 24, 0)
+        v.setSpacing(1)
+        v.addWidget(label(tr("Mass at birth"), 11, 600))
+        self.mass_text = label("", 17, display=True)
+        v.addWidget(self.mass_text)
+        self.mass_slider = LightSlider(mass_to_slider(self.mass), [(0, num(0.1)), (1 / 3, "1"), (2 / 3, "10"), (1, "100")],
+                                       tr("Mass at birth"))
+        self.mass_slider.moved.connect(lambda x: self.set_mass(slider_to_mass(x)))
         v.addWidget(self.mass_slider)
-        ticks = QHBoxLayout()
-        for t in ["0.1", "1", "10", "100 M☉"]:
-            l = QLabel(t)
-            l.setObjectName("dim")
-            l.setFont(T.font(7.5, 500, mono=True))
-            ticks.addWidget(l)
-            if t != "100 M☉":
-                ticks.addStretch(1)
-        v.addLayout(ticks)
-        self.mass_fate = QLabel()
-        self.mass_fate.setObjectName("muted")
-        self.mass_fate.setWordWrap(True)
-        v.addWidget(self.mass_fate)
-        v.addSpacing(10)
-
-        v.addWidget(eyebrow("Known stars"))
-        grid = QGridLayout()
-        grid.setSpacing(6)
-        self.preset_group = QButtonGroup(self)
-        self.preset_group.setExclusive(False)
-        for i, pr in enumerate(cs.presets()):
-            b = QPushButton(pr.name)
-            b.setObjectName("chip")
-            b.setFont(T.font(9, 500))
-            b.setToolTip(f"{pr.mass:g} M☉ · Z = {pr.z:g}\n{pr.note}")
-            b.clicked.connect(lambda _=False, pr=pr: self.load_preset(pr))
-            grid.addWidget(b, i // 2, i % 2)
-        v.addLayout(grid)
-        v.addSpacing(10)
-
-        v.addWidget(eyebrow("Metallicity Z"))
-        row = QGridLayout()
-        row.setSpacing(6)
-        self.z_group = QButtonGroup(self)
-        for k, (zval, lab) in enumerate(Z_CHOICES):
-            b = QPushButton(lab)
-            b.setCheckable(True)
-            b.setObjectName("chip")
-            b.setFont(T.font(9, 600, mono=True))
-            b.clicked.connect(lambda _=False, zv=zval: self.set_z(zv))
-            self.z_group.addButton(b)
-            b.setProperty("z", zval)
-            row.addWidget(b, k // 3, k % 3)
-        v.addLayout(row)
-        self.z_note = QLabel()
-        self.z_note.setObjectName("dim")
-        self.z_note.setWordWrap(True)
-        v.addWidget(self.z_note)
-        v.addSpacing(10)
-
-        v.addWidget(eyebrow("Stellar winds"))
-        wr = QHBoxLayout()
-        self.eta_slider = QSlider(Qt.Horizontal)
-        self.eta_slider.setRange(0, 30)
-        self.eta_slider.setValue(5)
-        self.eta_slider.valueChanged.connect(self._on_eta)
-        self.eta_label = QLabel("η 0.5")
-        self.eta_label.setFont(T.font(10, 600, mono=True))
-        self.eta_label.setFixedWidth(52)
-        self.eta_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        wr.addWidget(self.eta_slider, 1)
-        wr.addWidget(self.eta_label)
-        v.addLayout(wr)
-        hint = QLabel("Reimers efficiency on the giant branches; 0 turns every wind off.")
-        hint.setObjectName("dim")
-        hint.setWordWrap(True)
-        v.addWidget(hint)
-        v.addSpacing(10)
-
-        head = QHBoxLayout()
-        head.addWidget(eyebrow("Compare"))
-        head.addStretch(1)
-        pin = QPushButton("Pin track")
-        pin.setObjectName("chip")
-        pin.setFont(T.font(9, 500))
-        pin.setToolTip("Keep this track on the diagram and try another star (P)")
-        pin.clicked.connect(self.pin_current)
-        head.addWidget(pin)
-        v.addLayout(head)
-        self.pinned_box = QVBoxLayout()
-        self.pinned_box.setSpacing(2)
-        v.addLayout(self.pinned_box)
-        self.pinned_empty = QLabel("Pin a track to overlay several stars on the H–R diagram.")
-        self.pinned_empty.setObjectName("dim")
-        self.pinned_empty.setWordWrap(True)
-        v.addWidget(self.pinned_empty)
-
+        self.fate = label("", 11, name="second", wrap=True)
+        v.addWidget(self.fate)
+        v.addSpacing(16)
+        v.addWidget(label(tr("Known stars"), 11, 600))
+        v.addSpacing(3)
+        self.items: List[Tuple[cs.Preset, StarItem]] = []
+        for pr in cs.presets():
+            it = StarItem(tr(pr.name), *TODAY[pr.key], f"{num(pr.mass)} {tr('times the Sun')}")
+            it.clicked.connect(lambda _=False, pr=pr: self.load_preset(pr))
+            self.items.append((pr, it))
+            v.addWidget(it)
+        v.addSpacing(16)
+        v.addWidget(label(tr("Guided tours"), 11, 600))
+        v.addSpacing(3)
+        for name, mass in TOURS:
+            b = TextButton(tr(name), size=11)
+            b.clicked.connect(lambda _=False, n=name, m=mass: self.start_tour(n, m))
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(b)
+            row.addStretch(1)
+            v.addLayout(row)
         v.addStretch(1)
-        cite = QLabel(f"Engine {cs.CORE_VERSION} · Hurley, Pols & Tout (2000) SSE formulae")
-        cite.setObjectName("dim")
-        cite.setWordWrap(True)
-        cite.setFont(T.font(7.5))
-        v.addWidget(cite)
-        return box
+        return scroll
 
-    def _center(self):
-        col = QVBoxLayout()
-        col.setSpacing(12)
+    def _values_panel(self, parent) -> QWidget:
+        scroll = QScrollArea(parent)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.viewport().setAutoFillBackground(False)
+        w = QWidget()
+        scroll.setWidget(w)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(28, 10, 10, 0)
+        v.setSpacing(5)
+        self.pro_name = label("", 15, display=True, wrap=True)
+        v.addWidget(self.pro_name)
+        self.pro_text = label("", 10.5, name="second", wrap=True)
+        v.addWidget(self.pro_text)
+        v.addSpacing(8)
+        g = QGridLayout()
+        g.setVerticalSpacing(4)
+        self.v: Dict[str, QLabel] = {}
+        for i, k in enumerate(["Age", "Mass", "Core mass", "Luminosity", "Radius", "Surface temperature", "Spectral type",
+                               "Surface gravity", "Wind", "Convective envelope"]):
+            g.addWidget(label(tr(k), 10.5, name="third"), i, 0)
+            self.v[k] = label("", 10.5, 600)
+            self.v[k].setTextInteractionFlags(Qt.TextSelectableByMouse)
+            g.addWidget(self.v[k], i, 1, Qt.AlignRight)
+        v.addLayout(g)
+        v.addSpacing(14)
+        self.star_box = QComboBox()
+        self.star_box.addItem(tr("Choose a star"))
+        for pr in cs.presets():
+            self.star_box.addItem(tr(pr.name))
+        self.star_box.activated.connect(lambda i: self.load_preset(cs.presets()[i - 1]) if i else None)
+        v.addWidget(self.star_box)
+        c = QGridLayout()
+        c.setVerticalSpacing(6)
+        self.mass_box = QDoubleSpinBox()
+        self.mass_box.setLocale(QLocale(QLocale.Turkish if i18n.lang() == "tr" else QLocale.English))
+        self.mass_box.setRange(0.1, 150.0)
+        self.mass_box.setDecimals(2)
+        self.mass_box.setSingleStep(0.1)
+        self.mass_box.setSuffix(" M☉")
+        self.mass_box.setKeyboardTracking(False)
+        self.mass_box.valueChanged.connect(self.set_mass)
+        self.z_box = QComboBox()
+        self.z_box.addItems([fixed(z, 4).rstrip("0") for z in Z_CHOICES])
+        self.z_box.activated.connect(lambda i: self.set_z(Z_CHOICES[i]))
+        self.eta_slider = LightSlider(self.eta / 3, name=tr("Wind strength η"))
+        self.eta_slider.moved.connect(self._set_eta)
+        self.eta_text = label(num(self.eta), 10.5, 600)
+        for i, (k, wid) in enumerate([("Mass at birth", self.mass_box), ("Metallicity Z", self.z_box)]):
+            c.addWidget(label(tr(k), 10.5, name="third"), i, 0)
+            c.addWidget(wid, i, 1)
+        c.addWidget(label(tr("Wind strength η"), 10.5, name="third"), 2, 0)
+        c.addWidget(self.eta_text, 2, 1, Qt.AlignRight)
+        c.addWidget(self.eta_slider, 3, 0, 1, 2)
+        v.addLayout(c)
+        keep = TextButton(tr("Keep for comparison"))
+        keep.clicked.connect(self.pin_current)
+        row = QHBoxLayout()
+        row.addWidget(keep)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.pin_box = QVBoxLayout()
+        self.pin_box.setSpacing(0)
+        v.addLayout(self.pin_box)
+        v.addStretch(1)
+        self._render_pinned()
+        return scroll
 
-        top = panel()
-        tv = QVBoxLayout(top)
-        tv.setContentsMargins(18, 14, 18, 10)
-        tv.setSpacing(6)
+    def _data_panel(self, parent) -> QWidget:
+        w = QWidget(parent)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 8, 26, 0)
+        v.setSpacing(10)
         head = QHBoxLayout()
-        self.phase_dot = QLabel("●")
-        self.phase_dot.setFont(T.font(13))
-        self.phase_name = QLabel()
-        self.phase_name.setFont(T.font(15, 650))
-        self.phase_desc = QLabel()
-        self.phase_desc.setObjectName("muted")
-        self.phase_desc.setWordWrap(True)
-        left = QVBoxLayout()
-        left.setSpacing(2)
-        l1 = QHBoxLayout()
-        l1.setSpacing(8)
-        l1.addWidget(self.phase_dot)
-        l1.addWidget(self.phase_name)
-        l1.addStretch(1)
-        left.addLayout(l1)
-        left.addWidget(self.phase_desc)
-        head.addLayout(left, 1)
-        self.whole_btn = QPushButton("Whole life")
-        self.whole_btn.setObjectName("chip")
-        self.whole_btn.setFont(T.font(9, 500))
-        self.whole_btn.setCheckable(True)
-        self.whole_btn.setToolTip("Zoom out to include the white-dwarf cooling track (W)")
-        self.whole_btn.toggled.connect(lambda on: self.hr.set_whole_life(on))
-        head.addWidget(self.whole_btn, 0, Qt.AlignTop)
-        head.addSpacing(12)
-        right = QVBoxLayout()
-        right.setSpacing(0)
-        a = eyebrow("Age")
-        a.setAlignment(Qt.AlignRight)
-        self.age_label = QLabel()
-        self.age_label.setFont(T.font(22, 600, mono=True))
-        self.age_label.setAlignment(Qt.AlignRight)
-        right.addWidget(a)
-        right.addWidget(self.age_label)
-        head.addLayout(right)
-        tv.addLayout(head)
+        self.tab_pick = Segmented([tr("H–R diagram"), tr("Over time"), tr("Interior"), tr("Phases")], self.tab)
+        self.tab_pick.changed.connect(self.set_tab)
+        head.addWidget(self.tab_pick)
+        head.addStretch(1)
+        self.whole = TextButton(tr("Whole life"), checkable=True)
+        head.addWidget(self.whole)
+        v.addLayout(head)
+        self.pages = QStackedWidget()
         self.hr = HRDiagram()
+        self.hr.setToolTip("")
         self.hr.scrubbed.connect(lambda i: self.seek(float(i)))
-        tv.addWidget(self.hr, 1)
-        col.addWidget(top, 1)
-
-        bottom = panel()
-        bv = QVBoxLayout(bottom)
-        bv.setContentsMargins(16, 10, 16, 12)
-        bv.setSpacing(4)
-        ctl = QHBoxLayout()
-        ctl.setSpacing(8)
-        self.play_btn = QPushButton("Play")
-        self.play_btn.setObjectName("primary")
-        self.play_btn.setFixedWidth(92)
-        self.play_btn.clicked.connect(self.toggle_play)
-        back = QPushButton("⟲")
-        back.setToolTip("Back to the zero-age main sequence (Home)")
-        back.clicked.connect(lambda: self.seek(0.0))
-        prev = QPushButton("‹")
-        prev.setToolTip("Previous phase ([)")
-        prev.clicked.connect(lambda: self.jump_phase(-1))
-        nxt = QPushButton("›")
-        nxt.setToolTip("Next phase (])")
-        nxt.clicked.connect(lambda: self.jump_phase(1))
-        for b in (back, prev, nxt):
-            b.setFixedWidth(38)
-        ctl.addWidget(self.play_btn)
-        ctl.addWidget(back)
-        ctl.addWidget(prev)
-        ctl.addWidget(nxt)
-        ctl.addSpacing(10)
-        self.speed_box = QComboBox()
-        for lab, _ in SPEEDS:
-            self.speed_box.addItem(lab)
-        self.speed_box.setCurrentIndex(1)
-        self.speed_box.currentIndexChanged.connect(lambda i: setattr(self, "speed", SPEEDS[i][1]))
-        ctl.addWidget(QLabel("Speed"))
-        ctl.addWidget(self.speed_box)
-        ctl.addStretch(1)
-        self.milestone = QLabel()
-        self.milestone.setObjectName("muted")
-        ctl.addWidget(self.milestone)
-        bv.addLayout(ctl)
-        self.timeline = Timeline()
-        self.timeline.scrubbed.connect(self.seek)
-        bv.addWidget(self.timeline)
-        col.addWidget(bottom)
-        return col
-
-    def _inspector(self) -> QWidget:
-        box = panel()
-        box.setFixedWidth(380)
-        v = QVBoxLayout(box)
-        v.setContentsMargins(8, 6, 8, 10)
-        self.tabs = QTabWidget()
-        self.tabs.currentChanged.connect(lambda _i: self._refresh_inspector())
-        v.addWidget(self.tabs)
-
-        # --- Star
-        star = QWidget()
-        sv = QVBoxLayout(star)
-        sv.setContentsMargins(8, 8, 8, 4)
-        sv.setSpacing(10)
-        self.star_view = StarView()
-        self.star_view.setMinimumHeight(300)
-        sv.addWidget(self.star_view, 1)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(10)
-        self.m = {}
-        for i, (k, t) in enumerate([("mass", "Mass"), ("core", "Core mass"), ("lum", "Luminosity"), ("rad", "Radius"),
-                                    ("teff", "Surface temp."), ("spec", "Spectral type"), ("mdot", "Wind"),
-                                    ("env", "Convective env.")]):
-            self.m[k] = Metric(t)
-            grid.addWidget(self.m[k], i // 2, i % 2)
-        sv.addLayout(grid)
-        self.tabs.addTab(star, "Star")
-
-        # --- History
-        hist = QWidget()
-        hv = QVBoxLayout(hist)
-        hv.setContentsMargins(8, 12, 8, 8)
+        self.whole.toggled.connect(self.hr.set_whole_life)
+        page = QWidget()
+        pv = QVBoxLayout(page)
+        pv.setContentsMargins(0, 0, 0, 0)
+        pv.addWidget(self.hr, 1)
+        pv.addWidget(label(tr("Zoom with the wheel, double-click to reset"), 9.5, name="third"))
+        self.pages.addWidget(page)
         self.history = History()
         self.history.scrubbed.connect(self.seek)
-        hv.addWidget(self.history, 1)
-        note = QLabel("Horizontal axis: integration steps, so brief phases get room. Amber: core mass.")
-        note.setObjectName("dim")
-        note.setWordWrap(True)
-        hv.addWidget(note)
-        self.tabs.addTab(hist, "History")
-
-        # --- Interior
-        inner = QWidget()
-        iv = QVBoxLayout(inner)
-        iv.setContentsMargins(8, 12, 8, 8)
-        iv.setSpacing(8)
+        self.pages.addWidget(self.history)
+        page = QWidget()
+        pv = QVBoxLayout(page)
+        pv.setContentsMargins(0, 0, 0, 0)
         self.profile = ProfileChart()
-        iv.addWidget(self.profile, 1)
-        cg = QGridLayout()
-        cg.setHorizontalSpacing(14)
-        cg.setVerticalSpacing(10)
-        self.c = {}
-        for i, (k, t) in enumerate([("tc", "Central temperature"), ("rhoc", "Central density"), ("pc", "Central pressure"),
-                                    ("beta", "Gas pressure fraction"), ("lnuc", "Fusion luminosity"), ("lsse", "Surface luminosity")]):
-            self.c[k] = Metric(t)
-            cg.addWidget(self.c[k], i // 2, i % 2)
-        iv.addLayout(cg)
-        self.profile_note = QLabel()
-        self.profile_note.setObjectName("dim")
-        self.profile_note.setWordWrap(True)
-        iv.addWidget(self.profile_note)
-        self.tabs.addTab(inner, "Interior")
+        pv.addWidget(self.profile, 1)
+        pv.addWidget(label(tr("each curve relative to its maximum"), 9.5, name="third"))
+        g = QGridLayout()
+        self.c: Dict[str, QLabel] = {}
+        for i, k in enumerate(["Central temperature", "Central density", "Central pressure", "Gas pressure share", "Fusion luminosity"]):
+            g.addWidget(label(tr(k), 10.5, name="third"), i, 0)
+            self.c[k] = label("", 10.5, 600)
+            g.addWidget(self.c[k], i, 1, Qt.AlignRight)
+        pv.addLayout(g)
+        self.profile_note = label("", 9.5, name="third", wrap=True)
+        pv.addWidget(self.profile_note)
+        self.pages.addWidget(page)
+        self.table = QTableWidget(0, 3)
+        self.table.setFont(T.font(10.5))
+        self.table.setHorizontalHeaderLabels([tr("Phase"), tr("Starts"), tr("Lasts")])
+        self.table.horizontalHeader().setFont(T.font(10))
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.table.horizontalHeader().setFixedHeight(34)
+        self.table.verticalHeader().hide()
+        self.table.setShowGrid(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.cellClicked.connect(lambda r, _c: self.seek(float(self.track.phases[r].start_index)))
+        self.pages.addWidget(self.table)
+        v.addWidget(self.pages, 1)
+        return w
 
-        # --- Phases
-        ph = QWidget()
-        pv = QVBoxLayout(ph)
-        pv.setContentsMargins(4, 10, 4, 4)
-        self.phase_table = QTableWidget(0, 3)
-        self.phase_table.setHorizontalHeaderLabels(["PHASE", "STARTS", "LASTS"])
-        self.phase_table.verticalHeader().setVisible(False)
-        self.phase_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.phase_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.phase_table.setShowGrid(False)
-        self.phase_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.phase_table.cellClicked.connect(self._on_phase_row)
-        pv.addWidget(self.phase_table, 1)
-        self.events_label = QLabel()
-        self.events_label.setObjectName("muted")
-        self.events_label.setWordWrap(True)
-        self.events_label.setTextFormat(Qt.RichText)
-        pv.addWidget(self.events_label)
-        self.tabs.addTab(ph, "Phases")
-        return box
+    def _deck(self, parent) -> QWidget:
+        w = QWidget(parent)
+        h = QHBoxLayout(w)
+        h.setContentsMargins(24, 0, 24, 10)
+        h.setSpacing(4)
+        self.play_btn = IconButton("play", tr("Play"), 56)
+        self.play_btn.clicked.connect(self.toggle_play)
+        h.addWidget(self.play_btn)
+        for kind, tip, fn in [("restart", "Back to birth", lambda: self.seek(0.0)), ("prev", "Previous phase", lambda: self.jump(-1)),
+                              ("next", "Next phase", lambda: self.jump(1))]:
+            b = IconButton(kind, tr(tip))
+            b.clicked.connect(fn)
+            h.addWidget(b)
+        self.ribbon = Ribbon()
+        self.ribbon.true_time = self.true_time
+        self.ribbon.scrubbed.connect(self.seek)
+        h.addSpacing(8)
+        h.addWidget(self.ribbon, 1)
+        h.addSpacing(6)
+        side = QVBoxLayout()
+        side.setSpacing(2)
+        side.addStretch(1)
+        self.speed_btn = TextButton("")
+        self.speed_btn.setToolTip(tr("Speed"))
+        self.speed_btn.clicked.connect(self._next_speed)
+        side.addWidget(self.speed_btn)
+        self.scale_btn = TextButton(tr("True time scale"), size=10, checkable=True)
+        self.scale_btn.setChecked(self.true_time)
+        self.scale_btn.toggled.connect(self._set_true_time)
+        side.addWidget(self.scale_btn)
+        side.addStretch(1)
+        h.addLayout(side)
+        self._speed_text()
+        return w
 
-    def _menus(self) -> None:
-        mb = self.menuBar()
-        f = mb.addMenu("&File")
-        for text, fn, key in [("Export track as CSV…", self.export_csv, "Ctrl+E"),
-                              ("Export track as JSON…", self.export_json, "Ctrl+Shift+E"),
-                              ("Save H–R diagram as image…", self.save_image, "Ctrl+S")]:
-            a = QAction(text, self)
-            a.setShortcut(QKeySequence(key))
-            a.triggered.connect(fn)
-            f.addAction(a)
-        f.addSeparator()
-        q = QAction("Quit", self)
-        q.setShortcut(QKeySequence.Quit)
-        q.triggered.connect(self.close)
-        f.addAction(q)
-        s = mb.addMenu("&Simulation")
-        for text, fn, key in [("Play / pause", self.toggle_play, "Space"), ("Restart", lambda: self.seek(0), "Home"),
-                              ("Previous phase", lambda: self.jump_phase(-1), "["),
-                              ("Next phase", lambda: self.jump_phase(1), "]"),
-                              ("Step back", lambda: self.seek(self.pos - 1), "Left"),
-                              ("Step forward", lambda: self.seek(self.pos + 1), "Right"),
-                              ("Pin track", self.pin_current, "P"),
-                              ("Whole-life view", lambda: self.whole_btn.toggle(), "W"), ("Clear pinned tracks", self.clear_pinned, "")]:
-            a = QAction(text, self)
-            if key:
-                a.setShortcut(QKeySequence(key))
-            a.triggered.connect(fn)
-            s.addAction(a)
-            self.addAction(a)
-        h = mb.addMenu("&Help")
-        a = QAction("About the physics", self)
-        a.triggered.connect(self.about_physics)
-        h.addAction(a)
-        a = QAction("About CosmicStudio", self)
-        a.triggered.connect(self.about)
-        h.addAction(a)
+    def _keys(self) -> None:
+        for key, fn in [("Space", self.toggle_play), ("Left", lambda: self.seek(self.pos - 1)), ("Right", lambda: self.seek(self.pos + 1)),
+                        ("[", lambda: self.jump(-1)), ("]", lambda: self.jump(1)), ("Home", lambda: self.seek(0)),
+                        ("I", lambda: self.cut_btn.setChecked(not self.cut)), ("M", lambda: self.set_mode(1 - self.mode)),
+                        ("P", self.pin_current), ("F11", self._full_screen), ("Ctrl+E", self.export_csv), ("Ctrl+S", self.save_picture),
+                        (QKeySequence.Quit, self.close)]:
+            QShortcut(QKeySequence(key), self, activated=fn)
 
-    # ================================================================== state
-    def _sync_controls(self) -> None:
-        self.mass_slider.blockSignals(True)
-        self.mass_slider.setValue(mass_to_slider(self.mass))
-        self.mass_slider.blockSignals(False)
-        self.mass_label.setText(f"{self.mass:g} M☉")
-        for b in self.z_group.buttons():
-            b.setChecked(abs(b.property("z") - self.z) < 1e-9)
-        self.z_note.setText(f"Z = {self.z:g} — {Z_NOTES.get(self.z, 'custom')}")
+    def _menu(self) -> QMenu:
+        m = QMenu(self)
+        m.setFont(T.font(10.5))
 
-    def _on_mass_slider(self, v: int) -> None:
-        self.mass = slider_to_mass(v)
-        self.mass_label.setText(f"{self.mass:g} M☉")
-        self._recompute.start()
+        def add(text, fn, check=None):
+            a = QAction(tr(text), m)
+            if check is not None:
+                a.setCheckable(True)
+                a.setChecked(check)
+            a.triggered.connect(lambda _=False: fn())
+            m.addAction(a)
 
-    def _on_eta(self, v: int) -> None:
-        self.eta = v / 10
-        self.eta_label.setText(f"η {self.eta:g}")
-        self._recompute.start()
+        add("Create shortcut", self.create_shortcut)
+        add("Remove shortcut", self.remove_shortcut)
+        m.addSeparator()
+        add("Save picture", self.save_picture)
+        add("Export track as CSV", self.export_csv)
+        add("Export track as JSON", self.export_json)
+        m.addSeparator()
+        add("Full screen", self._full_screen, self.isFullScreen())
+        add("Reduce motion", lambda: self.set_still(not self.still), self.still)
+        m.addSeparator()
+        add("Keyboard shortcuts", lambda: self._info("Keyboard shortcuts", tr(
+            "Space  play or pause\nLeft, Right  step\n[ , ]  previous or next phase\nHome  back to birth\nI  look inside\n"
+            "M  simple or advanced\nP  keep for comparison\nF11  full screen")))
+        add("About the physics", lambda: self._info("About the physics", i18n.TR["PHYSICS"] if i18n.lang() == "tr" else i18n.PHYSICS_EN))
+        add("About CosmicStudio", lambda: self._info("About CosmicStudio", (
+            f"<h3>CosmicStudio {cs.__version__}</h3><p>Bayram Kotan, MIT</p>"
+            "<p><a href='https://github.com/bayramkotan/CosmicStudio'>github.com/bayramkotan/CosmicStudio</a></p>")))
+        m.addSeparator()
+        add("Quit", self.close)
+        return m
+
+    # ================================================================== arrangement
+    def eventFilter(self, obj, e):
+        if obj is self.stage and e.type() == QEvent.Resize:
+            self._arrange()
+        return super().eventFilter(obj, e)
+
+    def _arrange(self) -> None:
+        st = self.stage
+        w, h = st.width(), st.height()
+        deck = 118
+        self.top.setGeometry(0, 8, w, 48)
+        body = h - 62 - deck
+        self.deck.setGeometry(0, h - deck, w, deck)
+        if self.mode == 0:
+            left, right = min(390, int(w * 0.31)), 246
+            self.story.setGeometry(0, 62, left, body)
+            self.chooser.setGeometry(w - right, 62, right, body)
+        else:
+            left, right = 316, max(400, min(620, int(w * 0.40)))
+            self.values.setGeometry(0, 62, left, body)
+            self.data.setGeometry(w - right, 62, right, body)
+        st.set_margins(left + 16, 62, right + 16, deck + 22)
+        self.caption.setGeometry(left + 16, h - deck - 24, w - left - right - 32, 20)
+        self._place_legend()
+        self._place_toast()
+
+    def _place_legend(self) -> None:
+        self.legend.adjustSize()
+        self.legend.move(self.stage.left, self.stage.height() - self.stage.bottom - self.legend.height())
+
+    def _place_toast(self) -> None:
+        self.toast.adjustSize()
+        self.toast.move((self.stage.width() - self.toast.width()) // 2, self.stage.height() - 118 - self.toast.height() - 30)
+
+    def _apply_mode(self) -> None:
+        simple = self.mode == 0
+        for w, on in [(self.story, simple), (self.chooser, simple), (self.values, not simple), (self.data, not simple),
+                      (self.scale_btn, not simple)]:
+            w.setVisible(on)
+        self.ribbon.plain = simple
+        self._arrange()
+
+    def set_mode(self, mode: int) -> None:
+        self.mode = mode
+        self.cfg.setValue("mode", mode)
+        self.mode_pick.set_index(mode)
+        if mode == 1:
+            self.end_tour()
+        self._apply_mode()
+        self._show()
+
+    def set_tab(self, i: int) -> None:
+        self.tab = i
+        self.tab_pick.set_index(i)
+        self.pages.setCurrentIndex(i)
+        self.whole.setVisible(i == 0)
+        self._show()
+
+    def set_language(self, lang: str) -> None:
+        i18n.set_lang(lang)
+        self.cfg.setValue("lang", lang)
+        self._build()
+        self._feed()
+
+    def set_cut(self, on: bool) -> None:
+        self.cut = on
+        self.stage.set_cut(on)
+        self.cut_btn.setChecked(on)
+        self._show()
+
+    def set_still(self, on: bool) -> None:
+        self.still = self.stage.still = on
+        self.cfg.setValue("still", "true" if on else "false")
+
+    def _set_true_time(self, on: bool) -> None:
+        self.true_time = on
+        self.ribbon.set_true_time(on)
+        self.say(tr("The strip is to scale in time.") if on
+                 else tr("Each phase is given room to be seen; the strip is not to scale in time."))
+
+    def _next_speed(self) -> None:
+        self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
+        self._speed_text()
+
+    def _speed_text(self) -> None:
+        self.speed_btn.setText(f"{num(self.speed)}×")
+        self.speed_btn.updateGeometry()
+        self.speed_btn.update()
+
+    def _full_screen(self) -> None:
+        self.showNormal() if self.isFullScreen() else self.showFullScreen()
+
+    # ================================================================== the star
+    def set_mass(self, m: float) -> None:
+        if abs(m - self.mass) > 1e-9:
+            self.end_tour()
+            self.mass = m
+            self._sync()
+            self._recompute.start()
 
     def set_z(self, z: float) -> None:
         self.z = z
-        self._sync_controls()
-        self.hr.set_metallicity(z)
+        self._recompute.start()
+
+    def _set_eta(self, v: float) -> None:
+        self.eta = round(v * 3, 1)
+        self.eta_text.setText(num(self.eta))
         self._recompute.start()
 
     def load_preset(self, pr: cs.Preset) -> None:
+        self.end_tour()
         self.mass = pr.mass
-        self.z = min(Z_CHOICES, key=lambda c: abs(math.log10(c[0]) - math.log10(pr.z)))[0] if pr.z not in [c[0] for c in Z_CHOICES] else pr.z
-        self._sync_controls()
-        self.hr.set_metallicity(self.z)
+        self.z = min(Z_CHOICES, key=lambda c: abs(math.log10(c / pr.z)))
         self._rebuild(reset=True)
-        self.statusBar().showMessage(f"{pr.name}: {pr.note}", 8000)
+        self.seek(self._today(pr))
+
+    def _today(self, pr: cs.Preset) -> float:
+        """The moment in the star's life that looks most like the star in the sky now."""
+        ss = self.track.samples
+        if pr.key == "sun":
+            return float(next(i for i, s in enumerate(ss) if s.t >= 4570))
+        teff, radius = TODAY[pr.key]
+        return float(min((i for i, s in enumerate(ss) if s.kw <= 9), key=lambda i: (
+            3 * abs(math.log10(ss[i].teff / teff)) + abs(math.log10(ss[i].radius / radius)), i)))
+
+    def _sync(self) -> None:
+        self.mass_slider.set_value(mass_to_slider(self.mass))
+        self.mass_text.setText(f"{num(self.mass)} {tr('× the Sun')}")
+        for pr, it in self.items:
+            it.setChecked(abs(pr.mass - self.mass) < 1e-9)
+        self.mass_box.blockSignals(True)
+        self.mass_box.setValue(self.mass)
+        self.mass_box.blockSignals(False)
+        self.z_box.setCurrentIndex(Z_CHOICES.index(self.z))
+        i = next((i for i, (pr, _) in enumerate(self.items) if abs(pr.mass - self.mass) < 1e-9), -1)
+        self.star_box.setCurrentIndex(i + 1)
 
     def _rebuild(self, reset: bool = False) -> None:
-        frac = 0.0
+        keep = 0.0
         if self.track is not None and not reset:
-            frac = self.pos / max(1, len(self.track.samples) - 1)
+            keep = self.ribbon.story_of(self.pos)
         self.track = cs.evolve(self.mass, self.z, eta=self.eta)
-        n = len(self.track.samples) - 1
-        self.pos = 0.0 if reset else frac * n
-        self.hr.set_track(self.track, T.ACCENT)
-        self.timeline.set_track(self.track)
-        self.history.set_track(self.track)
-        self._fill_phase_table()
-        fate = self.track.fate
-        death = self.track.death_time
-        txt = f"Ends as a <b style='color:{fate.color}'>{fate.name.lower()}</b>"
-        if death is not None:
-            txt += f" after {fmt_dur(death)}"
-            if 10 <= self.track.final.kw < 15:
-                txt += f" · {self.track.final.mass:.2f} M☉"
+        self._feed(None if reset else keep)
+
+    def _feed(self, story: Optional[float] = -1.0) -> None:
+        """Hand the track to every view. `story` < 0 keeps the position, None starts over."""
+        t = self.track
+        self.ribbon.set_track(t)
+        if story is None:
+            self.pos = 0.0
+        elif story >= 0:
+            self.pos = self.ribbon.index_at_story(story)
+        self.hr.set_metallicity(self.z)
+        self.hr.set_track(t)
+        self.hr.set_pinned(self.pinned)
+        self.history.set_track(t, self.ribbon._story, self.ribbon.index_at_story)
+        self.set_tab(self.tab)
+        self._fill_table()
+        self._sync()
+        f = t.final
+        if f.kw >= 10:
+            text = f"{tr('Ends as')}: {i18n.story(f.kw)[0].lower() if i18n.lang() == 'en' else i18n.story(f.kw)[0]}"
+            if f.kw < 15:
+                text += f", {num(f.mass, 2)} {tr('× the Sun')}"
         else:
-            txt += " — still burning at the end of the run"
-        self.mass_fate.setText(txt)
+            text = tr("Still burning when the simulation ends")
+        self.fate.setText(text)
         self._show()
 
-    def _fill_phase_table(self) -> None:
+    def _fill_table(self) -> None:
         t = self.track
-        self.phase_table.setRowCount(len(t.phases))
+        self.table.setRowCount(len(t.phases))
         for r, ph in enumerate(t.phases):
-            info = cs.phase_info(ph.kw)
-            it = QTableWidgetItem(f"●  {info.name}")
-            it.setForeground(QColor(info.color))
-            self.phase_table.setItem(r, 0, it)
-            self.phase_table.setItem(r, 1, QTableWidgetItem(fmt_age(ph.start)))
-            last = "" if ph.kw >= 10 and r == len(t.phases) - 1 else fmt_dur(ph.duration)
-            self.phase_table.setItem(r, 2, QTableWidgetItem(last))
-            self.phase_table.item(r, 1).setFont(T.font(9, 500, mono=True))
-            self.phase_table.item(r, 2).setFont(T.font(9, 500, mono=True))
-        self.phase_table.resizeColumnsToContents()
-        self.phase_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        lines = [f"<span style='color:{T.TEXT_3}'>{n}</span>&nbsp; {fmt_age(e.t)} — {e.label}"
-                 for n, e in enumerate(t.events, 1)]
-        self.events_label.setText("<br>".join(lines))
-
-    def _on_phase_row(self, row: int, _col: int) -> None:
-        self.seek(float(self.track.phases[row].start_index))
+            last = r == len(t.phases) - 1 and ph.kw >= 10
+            cells = [i18n.phase_name(cs.phase_info(ph.kw)), i18n.span(ph.start), tr("forever") if last else i18n.span(ph.duration)]
+            for c, text in enumerate(cells):
+                it = QTableWidgetItem(text)
+                if c == 0 and ph.kw < 13:
+                    s = t.samples[(ph.start_index + ph.end_index) // 2]
+                    it.setForeground(QColor(*blackbody(s.teff)))
+                self.table.setItem(r, c, it)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        for c, m in enumerate([QHeaderView.Stretch, QHeaderView.ResizeToContents, QHeaderView.ResizeToContents]):
+            self.table.horizontalHeader().setSectionResizeMode(c, m)
 
     def current(self) -> cs.Sample:
-        t = self.track
-        i = int(math.floor(self.pos))
-        i = max(0, min(len(t.samples) - 1, i))
-        a = t.samples[i]
-        if i + 1 < len(t.samples):
-            b = t.samples[i + 1]
-            f = self.pos - i
-            if a.kw == b.kw and 0 < f < 1:
-                return t.at(a.t + f * (b.t - a.t))
+        ss = self.track.samples
+        i = max(0, min(len(ss) - 1, int(self.pos)))
+        a, f = ss[i], self.pos - i
+        if f > 0 and i + 1 < len(ss) and ss[i + 1].kw == a.kw:
+            return self.track.at(a.t + f * (ss[i + 1].t - a.t))
         return a
 
-    def _remnant_born(self) -> Optional[float]:
-        return self.track.death_time
-
+    # ================================================================== showing
     def _show(self) -> None:
         s = self.current()
-        info = s.phase
-        self.phase_dot.setStyleSheet(f"color: {info.color};")
-        self.phase_name.setText(info.name)
-        self.phase_desc.setText(info.description)
-        self.age_label.setText(fmt_age(s.t))
-        self.hr.set_position(self.pos)
-        self.timeline.set_position(self.pos)
-        self.history.set_position(self.pos)
-        done = [e for e in self.track.events if e.index <= self.pos]
-        self.milestone.setText(f"Last milestone: {done[-1].label}" if done else "Zero-age main sequence")
-        self._refresh_inspector()
-
-    def _refresh_inspector(self) -> None:
-        if self.track is None:
-            return
-        s = self.current()
-        tab = self.tabs.currentIndex()
-        if tab == 0:
-            self.star_view.set_sample(s, self.track.initial_mass, self._remnant_born())
-            self.m["mass"].set(f"{s.mass:.3f} M☉")
-            self.m["core"].set(f"{s.core_mass:.3f} M☉" if s.core_mass > 0 else "—")
-            self.m["lum"].set(f"{fmt_num(s.luminosity)} L☉")
-            self.m["rad"].set(f"{fmt_num(s.radius)} R☉")
-            self.m["teff"].set(f"{s.teff:,.0f} K".replace(",", " "))
-            self.m["spec"].set(s.spectral_type if s.kw <= 9 else "—")
-            self.m["mdot"].set(f"{fmt_num(s.mdot)} M☉/yr" if s.mdot > 0 else "—")
-            self.m["env"].set(f"{s.envelope_mass:.3f} M☉" if s.kw <= 9 and s.envelope_mass > 1e-6 else "—")
-        elif tab == 2:
-            ms = s.kw <= 1
-            base = s if ms else self.track.samples[0]
-            x = max(0.0, 0.76 - 3 * self.z)
-            try:
-                prof = cs.interior(base.mass, base.radius, x=x, z=self.z, n=3.0, points=160)
-            except Exception:  # pragma: no cover - defensive
-                prof = None
-            self.profile.set_profile(prof)
-            if prof is not None:
-                self.c["tc"].set(f"{fmt_num(prof.central_temperature)} K")
-                self.c["rhoc"].set(f"{fmt_num(prof.central_density)} g/cm³")
-                self.c["pc"].set(f"{fmt_num(prof.central_pressure)} dyn/cm²")
-                self.c["beta"].set(f"{prof.beta:.4f}")
-                self.c["lnuc"].set(f"{fmt_num(prof.nuclear_luminosity)} L☉")
-                self.c["lsse"].set(f"{fmt_num(base.luminosity)} L☉")
-            self.profile_note.setText(
-                "Eddington standard model (polytrope n = 3) scaled to the star's present mass and radius, "
-                "with pp-chain, CNO and triple-alpha rates. A textbook approximation: good to a factor of a few."
-                if ms else
-                "The star has left the main sequence; its degenerate core and giant envelope are beyond a single "
-                "polytrope, so the profile shown is the zero-age main-sequence star.")
-        elif tab == 1:
-            self.history.set_position(self.pos)
-
-    # ================================================================== playback
-    def toggle_play(self) -> None:
-        self.playing = not self.playing
-        if self.playing and self.pos >= len(self.track.samples) - 1:
-            self.pos = 0.0
-        self.play_btn.setText("Pause" if self.playing else "Play")
-        if self.playing:
-            self._clock.start()
+        self.stage.set_sample(s, self.track.initial_mass, self.track.death_time)
+        lit = T.set_light(s.teff if s.kw <= 12 else 7000.0)
+        self.ribbon.set_position(self.pos)
+        if self.mode == 0:
+            self._show_story(s)
         else:
-            self._clock.stop()
+            self._show_values(s)
+        self._show_legend(s)
+        if s.kw == 14:
+            self.caption.setText(tr("Glowing gas is drawn so the black hole can be seen; a lone one is dark"))
+        elif self.cut and shells(s, self.track.initial_mass)[1]:
+            self.caption.setText(tr("The core is drawn larger than it is"))
+        else:
+            self.caption.setText(tr("Sizes are on a logarithmic scale"))
+        if lit:
+            for w in (self.top, self.story, self.chooser, self.values, self.data, self.deck):
+                if w.isVisible():
+                    for c in w.findChildren(QWidget):
+                        c.update()
 
-    def _advance(self) -> None:
-        old = self.pos
-        n = len(self.track.samples) - 1
-        # ~24 integration steps per second at 1×; remnant cooling runs faster
-        step = 0.72 * self.speed * (4.0 if self.current().kw >= 10 else 1.0)
-        self.pos = min(float(n), self.pos + step)
+    def _show_story(self, s: cs.Sample) -> None:
+        name, text = i18n.story(s.kw)
+        self.tour_label.setText(tr(self.tour) if self.tour else "")
+        self.tour_label.setVisible(bool(self.tour))
+        self.stop_tour.setVisible(bool(self.tour))
+        self.go_on.setVisible(bool(self.tour) and self.hold > time.monotonic())
+        self.name.setText(name)
+        self.age.setText(i18n.age(s.t))
+        self.text.setText(text)
+        sun = tr("× the Sun")
+        if s.kw >= 14:
+            width = f"{num(2 * 2.953 * s.mass, 2)} {tr('km across')}" if s.kw == 14 else "–"
+            light, surface = tr("almost no light"), tr("no surface")
+        elif s.kw == 13:
+            width = f"{num(round(2 * s.radius * 695700), 2)} {tr('km across')}"
+            light = tr("almost no light") if s.luminosity < 1e-3 else f"{num(s.luminosity)} {sun}"
+            surface = self._degrees(s.teff)
+        else:
+            width = tr("about the size of Earth") if s.kw >= 10 else f"{num(s.radius)} {sun}"
+            light = tr("almost no light") if s.luminosity < 1e-3 else f"{num(s.luminosity)} {sun}"
+            surface = self._degrees(s.teff)
+        for k, t in [("Width", width), ("Brightness", light), ("Surface", surface),
+                     ("Mass", f"{num(s.mass)} {sun}" if s.kw < 15 else "–")]:
+            self.facts[k].setText(rich(t))
+        eaten = [tr(n) for r, n in PLANETS if s.radius > r]
+        if eaten:
+            names = eaten[0] if len(eaten) == 1 else ", ".join(eaten[:-1]) + tr(" and ") + eaten[-1]
+            self.swallow.setText(f"{tr('In the Sun' + chr(39) + 's place it would swallow')} {names}")
+        else:
+            self.swallow.setText("")
+
+    @staticmethod
+    def _degrees(k: float) -> str:
+        c = k - 273
+        return f"{num(round(c, -2 if c < 1e5 else -3))} °C"
+
+    def _show_values(self, s: cs.Sample) -> None:
+        self.pro_name.setText(i18n.phase_name(s.phase))
+        self.pro_text.setText(i18n.phase_desc(s.phase))
+        star = s.kw <= 9
+        logg = 4.438 + math.log10(s.mass / s.radius ** 2) if 0 < s.mass and s.kw < 14 else None
+        for k, t in {
+            "Age": i18n.span(s.t),
+            "Mass": f"{fixed(s.mass, 3)} M☉",
+            "Core mass": f"{fixed(s.core_mass, 3)} M☉" if star and s.core_mass > 0 else "–",
+            "Luminosity": f"{num(s.luminosity)} L☉" if s.kw < 14 else "–",
+            "Radius": f"{num(s.radius)} R☉" if s.kw < 15 else "–",
+            "Surface temperature": f"{num(s.teff)} K" if s.kw < 14 else "–",
+            "Spectral type": s.spectral_type if star else "–",
+            "Surface gravity": f"log g = {fixed(logg, 2)}" if logg is not None else "–",
+            "Wind": f"{num(s.mdot)} M☉/{tr('yr')}" if star and s.mdot > 0 else "–",
+            "Convective envelope": f"{fixed(s.envelope_mass, 3)} M☉" if star and s.envelope_mass > 1e-6 else "–",
+        }.items():
+            self.v[k].setText(rich(t))
+        if self.tab == 0:
+            self.hr.set_position(self.pos)
+        elif self.tab == 1:
+            self.history.set_position(self.pos)
+        elif self.tab == 2:
+            self._show_interior(s)
+        else:
+            r = next((i for i, p in enumerate(self.track.phases) if self.pos < p.end_index), len(self.track.phases) - 1)
+            if self.table.currentRow() != r:
+                self.table.selectRow(r)
+
+    def _show_interior(self, s: cs.Sample) -> None:
+        young = s.kw <= 1
+        b = s if young else self.track.samples[0]
+        pr = cs.interior(b.mass, b.radius, x=0.76 - 3 * self.z, z=self.z, points=160)
+        self.profile.set_profile(pr)
+        for k, t in [("Central temperature", f"{num(pr.central_temperature)} K"), ("Central density", f"{num(pr.central_density)} g/cm³"),
+                     ("Central pressure", f"{num(pr.central_pressure)} dyn/cm²"), ("Gas pressure share", f"{num(100 * pr.beta, 4)} %"),
+                     ("Fusion luminosity", f"{num(pr.nuclear_luminosity)} L☉")]:
+            self.c[k].setText(rich(t))
+        self.profile_note.setText(
+            tr("Eddington's model (polytrope n = 3) scaled to the star's present mass and radius. Good to a factor of a few.") if young
+            else tr("One polytrope cannot describe a star after the main sequence, so this is the star as it was at birth."))
+
+    def _show_legend(self, s: cs.Sample) -> None:
+        ls = shells(s, self.track.initial_mass)[0] if self.cut else []
+        key = tuple(x.name for x in ls)
+        if key == self._legend_key:
+            return
+        self._legend_key = key
+        while self.legend_box.count():
+            w = self.legend_box.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        for x in ls:
+            row = QWidget()
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(6)
+            h.addWidget(Swatch(QColor.fromRgbF(*x.rgb).name()))
+            h.addWidget(label(tr(x.name), 10.5, name="second"))
+            self.legend_box.addWidget(row)
+        self.legend.setVisible(bool(ls))
+        QTimer.singleShot(0, self._place_legend)
+
+    def say(self, text: str) -> None:
+        self.toast.setText(text)
+        self._place_toast()
+        self.toast.show()
+        self.toast.raise_()
+        t = self.toast
+        QTimer.singleShot(4500, lambda: t.hide() if t is self.toast and t.text() == text else None)
+
+    # ================================================================== playing
+    def toggle_play(self) -> None:
+        self._set_playing(not self.playing)
+
+    def _set_playing(self, on: bool) -> None:
+        if on and self.pos >= len(self.track.samples) - 1:
+            self.pos = 0.0
+        self.playing = on
+        self._last = time.monotonic()
+        self.play_btn.kind = "pause" if on else "play"
+        self.play_btn.setToolTip(tr("Pause") if on else tr("Play"))
+        self.play_btn.update()
+        self._clock.start() if on else self._clock.stop()
+
+    def _advance(self, dt: Optional[float] = None) -> None:
+        now = time.monotonic()
+        dt = min(0.1, now - self._last) if dt is None else dt
+        self._last = now
+        if now < self.hold:
+            return
+        old, end = self.pos, float(len(self.track.samples) - 1)
+        self.pos = self.ribbon.index_at_story(self.ribbon.story_of(old) + self.speed * dt / LIFE_SECONDS)
+        if self.pos <= old:
+            self.pos = min(end, old + 0.05)
         for e in self.track.events:
-            if old < e.index <= self.pos and e.from_kw <= 9 and e.to_kw in (13, 14, 15):
-                self.star_view.supernova()
+            if old < e.index <= self.pos:
+                self.pos = float(e.index)  # never skip a milestone
+                if e.to_kw >= 11 and e.from_kw <= 9:
+                    self.stage.burst()
+                    self.hold = now + (NOVA_SECONDS + 1 if e.to_kw >= 13 else 10.0) / max(1.0, self.speed)
+                if self.tour:
+                    self.hold = max(self.hold, now + 9.0)
+                break
         self._show()
-        if self.pos >= n:
-            self.toggle_play()
+        if self.pos >= end:
+            self._set_playing(False)
+            self.end_tour()
+
+    def _continue(self) -> None:
+        self.hold = 0.0
 
     def seek(self, idx: float) -> None:
-        n = len(self.track.samples) - 1
-        self.pos = max(0.0, min(float(n), idx))
+        self.hold = 0.0
+        self.pos = max(0.0, min(float(len(self.track.samples) - 1), idx))
         self._show()
 
-    def jump_phase(self, direction: int) -> None:
-        starts = [float(ph.start_index) for ph in self.track.phases]
-        if direction > 0:
-            nxt = [s for s in starts if s > self.pos + 1e-6]
-            self.seek(nxt[0] if nxt else float(len(self.track.samples) - 1))
+    def jump(self, d: int) -> None:
+        starts = [float(p.start_index) for p in self.track.phases]
+        if d > 0:
+            self.seek(next((s for s in starts if s > self.pos + 1e-6), float(len(self.track.samples) - 1)))
         else:
-            prv = [s for s in starts if s < self.pos - 1e-6]
-            self.seek(prv[-1] if prv else 0.0)
+            self.seek(next((s for s in reversed(starts) if s < self.pos - 1e-6), 0.0))
 
-    # ================================================================== compare
+    def start_tour(self, name: str, mass: float) -> None:
+        self.mass, self.z = mass, 0.02
+        self.tour = None
+        self._rebuild(reset=True)
+        self.tour = name
+        self.hold = time.monotonic() + 7.0
+        self._show()
+        self._set_playing(True)
+
+    def end_tour(self) -> None:
+        if self.tour:
+            self.tour, self.hold = None, 0.0
+            self._set_playing(False)
+            self._show()
+
+    # ================================================================== comparing
     def pin_current(self) -> None:
         if len(self.pinned) >= len(T.COMPARE):
-            self.statusBar().showMessage("At most six pinned tracks.", 4000)
+            self.say(tr("Six stars is the limit. Remove one first."))
             return
         used = {c for _, c in self.pinned}
-        color = next(c for c in T.COMPARE if c not in used)
-        self.pinned.append((self.track, color))
+        self.pinned.append((self.track, next(c for c in T.COMPARE if c not in used)))
         self._render_pinned()
-
-    def clear_pinned(self) -> None:
-        self.pinned.clear()
-        self._render_pinned()
-
-    def _render_pinned(self) -> None:
-        while self.pinned_box.count():
-            w = self.pinned_box.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-        for k, (tr, col) in enumerate(self.pinned):
-            text = f"{tr.initial_mass:g} M☉ · Z {tr.z:g} → {tr.fate.code}"
-            self.pinned_box.addWidget(PinnedRow(text, col, lambda _=False, k=k: self._unpin(k)))
-        self.pinned_empty.setVisible(not self.pinned)
         self.hr.set_pinned(self.pinned)
 
     def _unpin(self, k: int) -> None:
-        if 0 <= k < len(self.pinned):
-            self.pinned.pop(k)
-            self._render_pinned()
+        del self.pinned[k]
+        self._render_pinned()
+        self.hr.set_pinned(self.pinned)
 
-    # ================================================================== export
-    def _name(self) -> str:
-        return f"cosmicstudio_{self.track.initial_mass:g}Msun_Z{self.track.z:g}"
+    def _render_pinned(self) -> None:
+        while self.pin_box.count():
+            w = self.pin_box.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        for k, (t, colour) in enumerate(self.pinned):
+            row = QWidget()
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.addWidget(Swatch(colour))
+            h.addWidget(label(f"{num(t.initial_mass)} M☉, Z = {num(t.z)}", 10.5))
+            h.addStretch(1)
+            b = TextButton(tr("Remove"), size=10)
+            b.clicked.connect(lambda _=False, k=k: QTimer.singleShot(0, lambda: self._unpin(k)))
+            h.addWidget(b)
+            self.pin_box.addWidget(row)
+
+    # ================================================================== files
+    def _save_as(self, ext: str) -> str:
+        return QFileDialog.getSaveFileName(self, "CosmicStudio", f"cosmicstudio_{self.track.initial_mass:g}Msun.{ext}", f"*.{ext}")[0]
 
     def export_csv(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export track", self._name() + ".csv", "CSV (*.csv)")
-        if path:
+        if path := self._save_as("csv"):
             self.track.to_csv(path)
-            self.statusBar().showMessage(f"Saved {path}", 5000)
+            self.say(f"{tr('Saved')}: {path}")
 
     def export_json(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export track", self._name() + ".json", "JSON (*.json)")
-        if path:
+        if path := self._save_as("json"):
             self.track.to_json(path)
-            self.statusBar().showMessage(f"Saved {path}", 5000)
+            self.say(f"{tr('Saved')}: {path}")
 
-    def save_image(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Save H–R diagram", self._name() + "_hr.png", "PNG (*.png)")
-        if path:
-            pm = self.hr.grab()
-            pm.save(path)
-            self.statusBar().showMessage(f"Saved {path}", 5000)
+    def save_picture(self) -> None:
+        if path := self._save_as("png"):
+            self.toast.hide()
+            self.grab().save(path)
+            self.say(f"{tr('Saved')}: {path}")
 
-    def about_physics(self) -> None:
-        QMessageBox.information(
-            self, "About the physics",
-            "<p><b>Evolution.</b> Stellar tracks come from the analytic Single Stellar Evolution (SSE) formulae of "
-            "Hurley, Pols &amp; Tout (2000, MNRAS 315, 543), fitted to detailed models by Pols et al. (1998). "
-            "They cover 0.1–100 M☉ and metallicities 10⁻⁴ ≤ Z ≤ 0.03 with 16 stellar types, winds "
-            "(Reimers, Vassiliadis &amp; Wood, Nieuwenhuijzen &amp; de Jager, Wolf–Rayet and LBV-like) and the "
-            "Belczynski et al. (2002) neutron star / black hole masses.</p>"
-            "<p><b>Interior.</b> Lane–Emden polytropes integrated with RK4; the n = 3 Eddington standard model "
-            "with ideal gas + radiation pressure and textbook pp, CNO and triple-alpha rates.</p>"
-            "<p>Everything runs in a Rust engine that is also on crates.io and npm.</p>")
+    def create_shortcut(self) -> None:
+        from cosmicstudio import shortcut
 
-    def about(self) -> None:
-        QMessageBox.about(self, "About CosmicStudio",
-                          f"<h3>CosmicStudio {cs.__version__}</h3><p>Interactive stellar evolution.</p>"
-                          "<p>Bayram Kotan · MIT License<br>github.com/bayramkotan/CosmicStudio</p>")
+        try:
+            shortcut.create()
+            self.say(tr("Shortcut created in the application menu and on the desktop."))
+        except Exception as e:  # the reason belongs on screen, whatever the platform threw
+            self.say(f"{tr('Could not create the shortcut')}: {e}")
+
+    def remove_shortcut(self) -> None:
+        from cosmicstudio import shortcut
+
+        self.say(tr("Shortcut removed.") if shortcut.remove() else tr("There was no shortcut to remove."))
+
+    def _info(self, title: str, text: str) -> None:
+        b = QMessageBox(self)
+        b.setWindowTitle(tr(title))
+        b.setFont(T.font(10.5))
+        b.setText(text)
+        b.exec()
+
+    def closeEvent(self, e):
+        self._clock.stop()
+        self.stage.stop()
+        super().closeEvent(e)
 
 
-def _dark_palette(app: QApplication) -> None:
+def prepare(app: QApplication) -> None:
+    """Fonts, palette and style shared by the app and its tests."""
+    T.load_fonts()
+    app.setApplicationName("CosmicStudio")
+    app.setDesktopFileName("cosmicstudio")
+    app.setStyle("Fusion")
     pal = QPalette()
-    for role, col in [(QPalette.Window, T.INK), (QPalette.Base, T.PANEL), (QPalette.AlternateBase, T.PANEL_2),
-                      (QPalette.Text, T.TEXT), (QPalette.WindowText, T.TEXT), (QPalette.Button, T.PANEL_2),
-                      (QPalette.ButtonText, T.TEXT), (QPalette.Highlight, T.ACCENT), (QPalette.HighlightedText, "#1b1207"),
-                      (QPalette.ToolTipBase, T.PANEL_2), (QPalette.ToolTipText, T.TEXT)]:
-        pal.setColor(role, QColor(col))
+    for role, c in [(QPalette.Window, T.RAISED), (QPalette.Base, T.RAISED), (QPalette.Text, T.TEXT), (QPalette.WindowText, T.TEXT),
+                    (QPalette.Button, T.LINE), (QPalette.ButtonText, T.TEXT), (QPalette.ToolTipBase, T.RAISED),
+                    (QPalette.ToolTipText, T.TEXT), (QPalette.Link, "#8fc7ff")]:
+        pal.setColor(role, QColor(c))
     app.setPalette(pal)
+    app.setFont(T.font(10.5))
+    app.setStyleSheet(T.stylesheet())
+    app.setWindowIcon(QIcon(str(ICON)))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -758,20 +905,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except ValueError:
             try:
                 pr = cs.preset(args[0])
-                mass, z = pr.mass, pr.z
-            except KeyError:
-                pass
+            except KeyError as e:
+                print(f"cosmicstudio: {e.args[0]}", file=sys.stderr)
+                return 2
+            mass, z = pr.mass, min(Z_CHOICES, key=lambda c: abs(math.log10(c / pr.z)))
+    if sys.platform == "win32":  # own taskbar icon instead of Python's
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("KotanTech.CosmicStudio")
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    app.setApplicationName("CosmicStudio")
-    app.setOrganizationName("Kotan Tech")
-    app.setStyle("Fusion")
-    app.setFont(T.font(10))
-    _dark_palette(app)
-    app.setStyleSheet(T.stylesheet())
-    app.setWindowIcon(app_icon())
-    zs = [c[0] for c in Z_CHOICES]
-    z = min(zs, key=lambda v: abs(math.log10(v) - math.log10(z)))
-    w = MainWindow(mass=max(0.1, min(100.0, mass)), z=z)
+    prepare(app)
+    w = MainWindow(mass=max(0.1, min(150.0, mass)), z=z)
     w.show()
     return app.exec()
 

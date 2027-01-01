@@ -1,6 +1,6 @@
 [package]
 name = "cosmicstudio"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2021"
 rust-version = "1.74"
 description = "Stellar evolution from the ZAMS to white dwarfs, neutron stars and black holes (Hurley-Pols-Tout SSE), with polytropic interiors and a `cosmo` CLI"

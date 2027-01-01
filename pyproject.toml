@@ -4,8 +4,8 @@ build-backend = "maturin"
 
 [project]
 name = "cosmicstudio"
-version = "0.0.1"
-description = "Watch stars being born, live and die: an interactive stellar evolution studio (Hurley-Pols-Tout SSE engine in Rust) with a desktop app, a Python API and the `cosmo` CLI"
+version = "0.0.2"
+description = "Watch stars being born, live and die: an interactive stellar evolution studio (Hurley-Pols-Tout SSE engine in Rust) with a desktop app in English and Turkish, a Python API and the `cosmo` CLI"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }

@@ -185,6 +185,17 @@ def cmd_gui(args) -> None:
     gui_main([] if args.star is None else [args.star])
 
 
+def cmd_shortcut(args) -> None:
+    from cosmicstudio import shortcut
+
+    gone = args.action == "remove"
+    files = shortcut.remove() if gone else shortcut.create()
+    for f in files:
+        print("removed" if gone else "created", f)
+    if not files:
+        print("there was no shortcut to remove")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="cosmo", description="CosmicStudio — stellar evolution from the terminal.",
                                 epilog="examples:  cosmo evolve sun   ·   cosmo fate 0.8 1 3 8 12 25 40   ·   cosmo gui betelgeuse",
@@ -247,6 +258,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("gui", help="open the desktop app")
     sp.add_argument("star", nargs="?", default=None)
     sp.set_defaults(fn=cmd_gui)
+
+    sp = sub.add_parser("shortcut", help="put the desktop app in the application menu and on the desktop")
+    sp.add_argument("action", nargs="?", choices=["create", "remove"], default="create")
+    sp.set_defaults(fn=cmd_shortcut)
 
     sp = sub.add_parser("version", help="print the version")
     sp.set_defaults(fn=lambda a: print(f"cosmo {cs.__version__} (engine {cs.CORE_VERSION})"))
