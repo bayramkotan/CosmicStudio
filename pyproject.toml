@@ -1,0 +1,45 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "cosmicstudio"
+version = "0.0.1"
+description = "Watch stars being born, live and die: an interactive stellar evolution studio (Hurley-Pols-Tout SSE engine in Rust) with a desktop app, a Python API and the `cosmo` CLI"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Bayram Kotan" }]
+keywords = ["astronomy", "astrophysics", "stellar evolution", "HR diagram", "white dwarf", "supernova", "education"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Education",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Topic :: Scientific/Engineering :: Astronomy",
+  "Topic :: Scientific/Engineering :: Physics",
+  "Topic :: Scientific/Engineering :: Visualization",
+  "Environment :: X11 Applications :: Qt",
+  "Operating System :: OS Independent",
+]
+dependencies = ["PySide6>=6.5"]
+
+[project.urls]
+Homepage = "https://github.com/bayramkotan/CosmicStudio"
+Source = "https://github.com/bayramkotan/CosmicStudio"
+Issues = "https://github.com/bayramkotan/CosmicStudio/issues"
+
+[project.scripts]
+cosmo = "cosmicstudio.cli:main"
+
+[project.gui-scripts]
+cosmicstudio = "cosmicstudio.gui.app:main"
+
+[tool.maturin]
+manifest-path = "crates/cosmicstudio-py/Cargo.toml"
+python-source = "python"
+module-name = "cosmicstudio._core"
+features = ["pyo3/extension-module"]
+include = [{ path = "LICENSE", format = "sdist" }]

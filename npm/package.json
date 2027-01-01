@@ -1,0 +1,27 @@
+{
+  "name": "cosmicstudio",
+  "version": "0.0.1",
+  "description": "Stellar evolution in JavaScript via WebAssembly: full tracks from the ZAMS to white dwarfs, neutron stars and black holes (Hurley-Pols-Tout SSE), polytropic interiors and a `cosmo` CLI",
+  "license": "MIT",
+  "author": "Bayram Kotan",
+  "homepage": "https://github.com/bayramkotan/CosmicStudio",
+  "repository": { "type": "git", "url": "git+https://github.com/bayramkotan/CosmicStudio.git" },
+  "bugs": { "url": "https://github.com/bayramkotan/CosmicStudio/issues" },
+  "keywords": ["astronomy", "astrophysics", "stellar-evolution", "hr-diagram", "wasm", "webassembly", "simulation", "education"],
+  "type": "module",
+  "main": "./node/index.cjs",
+  "module": "./web/index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "node": { "import": "./node/index.mjs", "require": "./node/index.cjs" },
+      "default": "./web/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": { "cosmo": "./bin/cosmo.mjs" },
+  "files": ["node", "web", "lib", "bin", "index.d.ts", "README.md", "LICENSE"],
+  "sideEffects": false,
+  "engines": { "node": ">=18" }
+}

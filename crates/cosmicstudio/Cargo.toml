@@ -1,0 +1,25 @@
+[package]
+name = "cosmicstudio"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.74"
+description = "Stellar evolution from the ZAMS to white dwarfs, neutron stars and black holes (Hurley-Pols-Tout SSE), with polytropic interiors and a `cosmo` CLI"
+license = "MIT"
+repository = "https://github.com/bayramkotan/CosmicStudio"
+homepage = "https://github.com/bayramkotan/CosmicStudio"
+readme = "README.md"
+keywords = ["astronomy", "astrophysics", "stellar-evolution", "hr-diagram", "simulation"]
+categories = ["science", "simulation", "command-line-utilities"]
+exclude = ["/tests/data"]
+
+[lib]
+name = "cosmicstudio"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cosmo"
+path = "src/bin/cosmo.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

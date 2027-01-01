@@ -1,47 +1,38 @@
+# Rust
+/target/
+**/*.rs.bk
+
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
 *.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
+*.pyd
 *.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual Environment
+/dist/
+/dist-test/
+/build/
+.venv/
 venv/
-ENV/
-env/
+.pytest_cache/
 
-# IDEs
+# npm build output (produced by wasm-pack in CI)
+/npm/node/cosmicstudio_core*
+/npm/node/package.json
+/npm/web/cosmicstudio_core*
+/npm/web/package.json
+/npm/README.md
+/npm/LICENSE
+/npm/node_modules/
+*.tgz
+
+# Editors / OS
 .vscode/
 .idea/
-*.swp
-*.swo
-*~
-
-# OS
 .DS_Store
 Thumbs.db
 
-# Project specific
-*.json
-!presets/*.json
-*.png
-!docs/*.png
-*.log
-
-# PyInstaller
-*.spec
+# Private notes — never committed
+/docs/CosmicStudio_Handoff.md
+/TODO.md
+*_Handoff*.md
+*_TODO*.md
